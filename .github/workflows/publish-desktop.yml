@@ -77,10 +77,11 @@ jobs:
           path: dist-electron/*-win-x64.exe*
           if-no-files-found: error
 
-  build-macos-arm64:
-    name: macOS arm64 (DMG)
+  build-macos:
+    name: macOS arm64 + x64 (DMG)
     needs: prepare
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,7 +91,8 @@ jobs:
           node-version: "20"
           cache: npm
       - run: npm ci
-      - run: npx electron-builder --mac dmg zip --arm64 --publish never
+      - name: Build macOS arm64 DMG
+        run: npx electron-builder --mac dmg zip --arm64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: actions/upload-artifact@v4
@@ -98,21 +100,10 @@ jobs:
           name: mac-arm64
           path: dist-electron/*-mac-arm64.*
           if-no-files-found: error
-
-  build-macos-x64:
-    name: macOS x64 (DMG)
-    needs: prepare
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-      - run: npm ci
-      - run: npx electron-builder --mac dmg zip --x64 --publish never
+      - name: Clear previous mac artifacts
+        run: rm -rf dist-electron
+      - name: Build macOS x64 DMG
+        run: npx electron-builder --mac dmg zip --x64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: actions/upload-artifact@v4
@@ -123,7 +114,7 @@ jobs:
 
   publish-github-release:
     name: Publish GitHub Release
-    needs: [prepare, build-windows-x64, build-macos-arm64, build-macos-x64]
+    needs: [prepare, build-windows-x64, build-macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

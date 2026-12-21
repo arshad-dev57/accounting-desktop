@@ -5,7 +5,7 @@
 On every push to `main` / `master`, [`.github/workflows/publish-desktop.yml`](../.github/workflows/publish-desktop.yml):
 
 1. If `v{package.json version}` already exists, bumps the patch version and commits `[skip release]`.
-2. Builds Windows x64, macOS Apple Silicon, and macOS Intel installers.
+2. Builds Windows x64 on `windows-latest`, then macOS Apple Silicon and Intel on **one** `macos-latest` runner so GitHub capacity limits do not cancel a second Mac job.
 3. Publishes a **GitHub Release** (`vX.Y.Z`) with versioned files plus stable names:
    - `Bisonstechs-POS-mac-arm64.dmg`
    - `Bisonstechs-POS-mac-x64.dmg`
