@@ -53,7 +53,7 @@ npm run build:linux
 
 Installers go to `dist-electron/`.
 
-**CI / releases:** see [docs/RELEASE.md](docs/RELEASE.md). Windows installers are built on `windows-latest`; do not rely on cross-building NSIS on Apple Silicon Macs.
+**CI / releases:** see [docs/RELEASE.md](docs/RELEASE.md). A push to `main` publishes a GitHub Release; ERP POS then serves that latest build. Windows installers are built on `windows-latest`; do not rely on cross-building NSIS on Apple Silicon Macs.
 
 ## Cursor
 

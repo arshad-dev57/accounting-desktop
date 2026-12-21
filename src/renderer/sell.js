@@ -1810,12 +1810,32 @@ async function runGetFromCloud() {
       appendCloudSyncLog(`Accounts get: ${e.message || 'failed'}`, 'error');
     }
 
+    let salesGet = null;
+    try {
+      if (typeof api.pos.pullSalesFromCloud === 'function') {
+        if (msg) msg.textContent = 'Pulling sales history from the cloud…';
+        salesGet = await api.pos.pullSalesFromCloud();
+        if (salesGet?.success) {
+          appendCloudSyncLog(
+            `Sales get: ${salesGet.imported || 0} imported · ${salesGet.total || 0} visible`,
+            'success'
+          );
+          try { await loadSalesRegister(); } catch (_) { /* ignore */ }
+        } else if (salesGet?.message) {
+          appendCloudSyncLog(`Sales get: ${salesGet.message}`, 'error');
+        }
+      }
+    } catch (e) {
+      appendCloudSyncLog(`Sales get: ${e.message || 'failed'}`, 'error');
+    }
+
     if (catalog?.success) {
       const n = catalog.counts?.products || 0;
       const c = catalog.counts?.categories || 0;
       const u = catalog.counts?.customers || 0;
       const accN = Number(accountsGet?.imported || 0);
-      const summary = `Get done · ${c} categories, ${n} products, ${u} customers${accN ? `, ${accN} accounts refs` : ''}`;
+      const salesN = Number(salesGet?.total || salesGet?.imported || 0);
+      const summary = `Get done · ${c} categories, ${n} products, ${u} customers${accN ? `, ${accN} accounts refs` : ''}${salesN ? `, ${salesN} sales` : ''}`;
       localStorage.setItem('pos_last_get_at', new Date().toISOString());
       showToast(summary, 'success');
       setCloudSyncMsg(summary);
@@ -5214,25 +5234,15 @@ async function loadSalesRegister() {
   const listWrap = document.getElementById('sales-list-table');
   if (!listWrap) return;
   try {
-    // OFFLINE-FIRST: load local sales first so the register is always
-    // populated from the local SQLite cache, even with no internet.
+    // LOCAL-ONLY: Sales tab never hits the API. Cloud sales land in
+    // local_sales only via Get from Cloud (pullSalesFromCloud).
     sales = [];
     try {
       const local = await api.pos.listLocalSales();
       if (local?.data?.sales) sales = local.data.sales;
-    } catch { /* ignore local read error, try live */ }
-
-    // Background refresh: if online and local cache is empty, try live API.
-    if (!sales.length) {
-      try {
-        const res = await api.pos.listSales('page=1&limit=200');
-        sales = Array.isArray(res?.data) ? res.data : (res?.data?.sales || []);
-      } catch (err) {
-        if (sales.length === 0) {
-          listWrap.innerHTML = `<div style="padding:20px;color:#b91c1c;text-align:center;">${err.message || 'Could not load sales'}</div>`;
-          return;
-        }
-      }
+    } catch (err) {
+      listWrap.innerHTML = `<div style="padding:20px;color:#b91c1c;text-align:center;">${err.message || 'Could not load sales'}</div>`;
+      return;
     }
 
     // Apply search + date-range filters to the loaded sales.

@@ -1483,6 +1483,51 @@ function addLocalSale(sale) {
   return id;
 }
 
+/**
+ * Upsert a cloud sale into local_sales for the Sales register.
+ * If a pending local-sale-* row shares the same invoice, replace it so
+ * Get-from-Cloud / live refresh matches Flutter's cloud list.
+ */
+function upsertLocalSaleFromCloud(sale) {
+  if (!sale || typeof sale !== 'object') return null;
+  const id = String(sale.id || sale._id || '').trim();
+  if (!id) return null;
+  const inv = String(sale.invoiceNumber || sale.orderNumber || '')
+    .trim()
+    .toLowerCase();
+  if (inv) {
+    const existing = all(`SELECT id, payload FROM local_sales`);
+    for (const row of existing) {
+      if (String(row.id) === id) continue;
+      let payload = {};
+      try {
+        payload = JSON.parse(row.payload || '{}');
+      } catch (_) {
+        payload = {};
+      }
+      const rowInv = String(payload.invoiceNumber || payload.orderNumber || '')
+        .trim()
+        .toLowerCase();
+      if (rowInv && rowInv === inv) {
+        run(`DELETE FROM local_sales WHERE id = ?`, [row.id]);
+      }
+    }
+  }
+  const payload = {
+    ...sale,
+    id,
+    _id: id,
+    createdAt: sale.createdAt || sale.date || new Date().toISOString(),
+  };
+  run(
+    `INSERT INTO local_sales (id, payload, status, created_at) VALUES (?, ?, 'synced', ?)
+     ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, status = 'synced'`,
+    [id, JSON.stringify(payload), payload.createdAt]
+  );
+  persist();
+  return id;
+}
+
 function updateLocalSalePayload(id, patch = {}) {
   const row = get(`SELECT payload, status, created_at FROM local_sales WHERE id = ?`, [id]);
   if (!row) return null;
@@ -2149,6 +2194,7 @@ module.exports = {
   getCategoryTree,
   counts,
   addLocalSale,
+  upsertLocalSaleFromCloud,
   updateLocalSalePayload,
   listPendingSales,
   listAllLocalSales,

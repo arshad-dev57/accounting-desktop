@@ -1,16 +1,17 @@
 # Bisonstechs POS — desktop release workflow
 
-## CI builds (unsigned)
+## Push to main (automatic)
 
-On every push/PR to `main` / `master`, [`.github/workflows/build-desktop.yml`](../.github/workflows/build-desktop.yml) runs:
+On every push to `main` / `master`, [`.github/workflows/publish-desktop.yml`](../.github/workflows/publish-desktop.yml):
 
-| Job | Runner | Command | Artifact |
-|-----|--------|---------|----------|
-| Windows x64 | `windows-latest` | `npm run build:win` | `Bisonstechs POS-<version>-win-x64.exe` |
-| macOS Apple Silicon | `macos-latest` | `npm run build:mac:arm64` | `Bisonstechs POS-<version>-mac-arm64.dmg` |
-| macOS Intel | `macos-latest` | `npm run build:mac:x64` | `Bisonstechs POS-<version>-mac-x64.dmg` |
+1. If `v{package.json version}` already exists, bumps the patch version and commits `[skip release]`.
+2. Builds Windows x64, macOS Apple Silicon, and macOS Intel installers.
+3. Publishes a **GitHub Release** (`vX.Y.Z`) with versioned files plus stable names:
+   - `Bisonstechs-POS-mac-arm64.dmg`
+   - `Bisonstechs-POS-mac-x64.dmg`
+   - `Bisonstechs-POS-win-x64.exe`
 
-Installers are uploaded as **GitHub Actions artifacts** (not committed to git).
+The ERP web app reads GitHub **latest**, so the new build shows up on `/pos` and `/download/pos` after the release finishes. You do not need to bump `NEXT_PUBLIC_POS_DESKTOP_VERSION` or the pinned download URLs for each ship.
 
 `CSC_IDENTITY_AUTO_DISCOVERY=false` so CI does not require code-signing certificates. Installers may show OS security prompts until signed/notarized.
 
@@ -18,15 +19,19 @@ Installers are uploaded as **GitHub Actions artifacts** (not committed to git).
 
 `npm run build:win` on macOS can fail with `makensis` spawn error `-86`. Use the Windows runner workflow instead.
 
-## GitHub Release (tag)
+## Pull request builds
 
-1. Bump `version` in `package.json` (e.g. `1.0.1`).
+[`.github/workflows/build-desktop.yml`](../.github/workflows/build-desktop.yml) still builds unsigned installers on PRs and uploads them as **GitHub Actions artifacts** (not a GitHub Release).
+
+## Manual tag release
+
+1. Bump `version` in `package.json` (e.g. `1.0.1`) to a version that is not tagged yet.
 2. Commit and push.
 3. Create and push a matching tag: `git tag v1.0.1 && git push origin v1.0.1`.
 
-[`.github/workflows/release-desktop.yml`](../.github/workflows/release-desktop.yml) builds all three installers and publishes a **GitHub Release** with attached files.
+[`.github/workflows/release-desktop.yml`](../.github/workflows/release-desktop.yml) builds all three installers and publishes a **GitHub Release**. The tag **must** match `package.json` (without the `v` prefix).
 
-The tag **must** match `package.json` (without the `v` prefix).
+Prefer the automatic `main` push flow unless you need a specific version number.
 
 ## Optional signing secrets (GitHub → Settings → Secrets)
 
@@ -52,21 +57,12 @@ npm run build:win        # use on Windows only (x64 NSIS)
 
 Output directory: `dist-electron/`.
 
-## Web app download page (Vercel)
+## Web app download page
 
-Point the Next.js app at GitHub Releases (recommended — installers are not in git):
+ERP POS reads the latest GitHub Release. Optional env:
 
 ```env
-NEXT_PUBLIC_POS_DESKTOP_VERSION=1.0.0
 NEXT_PUBLIC_POS_DESKTOP_GITHUB_REPO=arshad-dev57/accounting-desktop
 ```
 
-Or override individual URLs:
-
-```env
-NEXT_PUBLIC_DESKTOP_DOWNLOAD_MAC=https://github.com/.../releases/download/v1.0.0/Bisonstechs%20POS-1.0.0-mac-arm64.dmg
-NEXT_PUBLIC_DESKTOP_DOWNLOAD_WIN=https://github.com/.../releases/download/v1.0.0/Bisonstechs%20POS-1.0.0-win-x64.exe
-NEXT_PUBLIC_DESKTOP_DOWNLOAD_MAC_INTEL=...
-```
-
-User-facing page: `https://<app-domain>/download/pos`
+User-facing pages: `/pos` and `/download/pos`. Download buttons go through `/api/download/pos?platform=mac|macIntel|win`.

@@ -3739,6 +3739,97 @@ function registerIpc() {
     }
   });
 
+  /** Page through GET /api/pos/sales (same as Flutter loadSales). */
+  async function fetchAllCloudSales(token) {
+    const all = [];
+    for (let page = 1; page <= 50; page += 1) {
+      const res = await posApi.listSales(token, `page=${page}&limit=200`);
+      if (!res?.success) break;
+      const raw = res.data;
+      const chunk = Array.isArray(raw)
+        ? raw
+        : Array.isArray(raw?.sales)
+          ? raw.sales
+          : Array.isArray(raw?.data)
+            ? raw.data
+            : Array.isArray(raw?.items)
+              ? raw.items
+              : [];
+      if (!chunk.length) break;
+      for (const row of chunk) {
+        if (row && typeof row === 'object') all.push(row);
+      }
+      if (chunk.length < 200) break;
+    }
+    return all;
+  }
+
+  /**
+   * Merge local + cloud sales by id and invoice so local-sale-* rows do not
+   * double-count against the same cloud invoice (matches Flutter intent).
+   */
+  function mergeSalesByIdAndInvoice(localRows, remoteRows) {
+    const byKey = new Map();
+    const invToKey = new Map();
+    const put = (sale) => {
+      if (!sale || typeof sale !== 'object') return;
+      const id = String(sale.id || sale._id || '').trim();
+      const inv = String(sale.invoiceNumber || sale.orderNumber || '')
+        .trim()
+        .toLowerCase();
+      if (inv && invToKey.has(inv)) {
+        byKey.delete(invToKey.get(inv));
+      }
+      const key = id || (inv ? `inv:${inv}` : `row:${Math.random()}`);
+      byKey.set(key, sale);
+      if (inv) invToKey.set(inv, key);
+    };
+    for (const s of localRows || []) put(s);
+    for (const s of remoteRows || []) put(s); // remote wins on same invoice/id
+    return [...byKey.values()].sort((a, b) => {
+      const da = Date.parse(a.createdAt || a.date || 0) || 0;
+      const db = Date.parse(b.createdAt || b.date || 0) || 0;
+      return db - da;
+    });
+  }
+
+  /** Pull cloud sales into local_sales so desktop Sales matches Flutter. */
+  async function pullSalesFromCloud(session) {
+    const token = session?.accessToken || '';
+    if (!token) {
+      return { success: false, message: 'Not authenticated', imported: 0 };
+    }
+    let remote = [];
+    try {
+      remote = await fetchAllCloudSales(token);
+    } catch (err) {
+      return {
+        success: false,
+        message: err.message || 'Failed to fetch cloud sales',
+        imported: 0,
+      };
+    }
+    masterSqlite.reloadFromDiskSafe();
+    let imported = 0;
+    for (const sale of remote) {
+      try {
+        if (masterSqlite.upsertLocalSaleFromCloud(sale)) imported += 1;
+      } catch (err) {
+        console.warn('[sales] upsert cloud sale failed:', err.message);
+      }
+    }
+    const merged = filterRecordsForUser(
+      session.user,
+      mergeSalesByIdAndInvoice(masterSqlite.listAllLocalSales(), remote)
+    );
+    return {
+      success: true,
+      imported,
+      total: merged.length,
+      data: { sales: merged },
+    };
+  }
+
   ipcMain.handle('pos:listLocalSales', async () => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
@@ -3751,10 +3842,21 @@ function registerIpc() {
     };
   });
 
+  ipcMain.handle('pos:pullSalesFromCloud', async () => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      return await pullSalesFromCloud(auth.session);
+    } catch (err) {
+      return { success: false, message: err.message || 'Failed to pull sales', imported: 0 };
+    }
+  });
+
   ipcMain.handle('pos:listSales', async (_event, paramsString) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
+      // LOCAL-ONLY — never pull on list. Use pos:pullSalesFromCloud on Get.
       masterSqlite.reloadFromDiskSafe();
       const localSales = filterRecordsForUser(auth.session.user, masterSqlite.listAllLocalSales());
       return { success: true, data: localSales };

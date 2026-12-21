@@ -85,8 +85,15 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: List release files
-        run: find release-assets -type f | sort
+      - name: Add stable latest-download filenames
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shopt -s nullglob
+          for f in *-mac-arm64.dmg; do cp "$f" "Bisonstechs-POS-mac-arm64.dmg"; done
+          for f in *-mac-x64.dmg; do cp "$f" "Bisonstechs-POS-mac-x64.dmg"; done
+          for f in *-win-x64.exe; do cp "$f" "Bisonstechs-POS-win-x64.exe"; done
+          find . -type f | sort
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
