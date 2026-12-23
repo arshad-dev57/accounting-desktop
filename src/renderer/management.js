@@ -651,7 +651,13 @@ async function boot() {
       await api.pos.enterShift();
     }
   };
-  document.getElementById('btn-logout').onclick = () => api.auth.logout();
+  document.getElementById('btn-logout').onclick = () => {
+    if (typeof window.btConfirmSignOut === 'function') {
+      void window.btConfirmSignOut();
+      return;
+    }
+    api.auth.logout();
+  };
   await loadTab();
 }
 

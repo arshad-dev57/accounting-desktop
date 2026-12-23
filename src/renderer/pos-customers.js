@@ -1,4 +1,4 @@
-/* global window, document, localStorage, api, pkr, money, showToast, escapeHtmlAttr, selectCustomer */
+/* global window, document, localStorage, api, pkr, money, showToast, escapeHtmlAttr, selectCustomer, OpticalProfile */
 /* Customers tab: customer accounts with loyalty points, store credit and
    on-account (receivable) balances, plus the loyalty program settings.
    Balances live in the local customer_ledger (main process); this file only
@@ -103,6 +103,7 @@ const LEDGER_LABELS = {
   'CREDIT:ADJUST': 'Store credit adjustment',
   'CREDIT:VOID': 'Store credit reversed (void)',
   'ACCOUNT:OPENING': 'Opening balance due',
+  'ACCOUNT:ADJUST': 'Balance due adjustment',
   'ACCOUNT:CHARGE': 'Sale on account',
   'ACCOUNT:PAYMENT': 'Payment received',
   'ACCOUNT:REFUND': 'Return credited',
@@ -122,6 +123,16 @@ function custDate(iso, withTime) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime()) || d.getFullYear() < 1990) return '—';
   return withTime ? d.toLocaleString() : d.toLocaleDateString();
+}
+
+function opticalCustomersMode() {
+  return document.body.classList.contains('pos-mode-optical') || document.documentElement.classList.contains('pos-mode-optical');
+}
+
+function setOpticalDetailPage(open) {
+  const tab = document.getElementById('tab-customers');
+  if (!tab) return;
+  tab.classList.toggle('optical-detail-open', !!open && opticalCustomersMode());
 }
 
 async function loadCustomersTab() {
@@ -158,7 +169,8 @@ function renderCustomerKpis() {
 function filteredCustomers() {
   const q = custState.query.trim().toLowerCase();
   let rows = custState.rows.filter((r) => {
-    if (q && ![r.name, r.phone, r.email, r.companyName, r.customerNumber].some((v) => String(v || '').toLowerCase().includes(q))) return false;
+    const rx = opticalCustomersMode() && window.OpticalProfile ? window.OpticalProfile.summary(r.opticalProfile) : '';
+    if (q && ![r.name, r.phone, r.email, r.companyName, r.customerNumber, rx, opticalCustomersMode() ? r.opticalProfile?.doctorName : ''].some((v) => String(v || '').toLowerCase().includes(q))) return false;
     const b = r.balances || {};
     if (custState.filter === 'owes') return money(b.accountBalance) > 0.009;
     if (custState.filter === 'credit') return money(b.storeCredit) > 0.009;
@@ -194,7 +206,7 @@ function renderCustomerTable() {
         <td>
           <div class="cust-name-cell">
             <span class="cust-avatar">${custEsc(custInitials(r.name))}</span>
-            <div><b>${custEsc(r.name)}</b><small>${custEsc(r.phone || r.email || r.customerNumber || '')}</small></div>
+            <div><b>${custEsc(r.name)}</b><small>${custEsc(r.phone || r.email || r.customerNumber || '')}</small>${opticalCustomersMode() && window.OpticalProfile && window.OpticalProfile.summary(r.opticalProfile) ? `<small>${custEsc(window.OpticalProfile.summary(r.opticalProfile))}</small>` : ''}</div>
           </div>
         </td>
         <td class="num">${money(b.points) ? Math.round(money(b.points)).toLocaleString() : '—'}</td>
@@ -214,7 +226,8 @@ async function openCustomerAccount(id, opts = {}) {
   const panel = document.getElementById('cust-detail');
   if (!panel) return;
   panel.classList.add('open');
-  if (!opts.keepTab) panel.innerHTML = '<div class="cust-empty">Loading account…</div>';
+  setOpticalDetailPage(true);
+  if (!opts.keepTab) panel.innerHTML = '<div class="cust-empty">Loading customer details…</div>';
   const res = await api.customers.getAccount(id);
   if (custState.selectedId !== id) return;
   if (!res?.success) {
@@ -267,17 +280,10 @@ function renderCustomerDetail() {
       <td class="num neg">−${pkr(r.refundAmount)}</td>
     </tr>`).join('');
 
-  panel.innerHTML = `
-    <div class="cust-detail-head">
-      <span class="cust-avatar lg">${custEsc(custInitials(c.name))}</span>
-      <div style="flex:1;min-width:0;">
-        <h3>${custEsc(c.name)}</h3>
-        <p>${[c.phone, c.email, c.companyName].filter(Boolean).map(custEsc).join(' · ') || 'No contact details'}</p>
-      </div>
-      <button type="button" class="btn-nav-action ghost sm" id="cust-btn-edit">Edit</button>
-      <button type="button" class="cust-close" id="cust-btn-close" title="Close">✕</button>
-    </div>
-
+  const opticalPage = opticalCustomersMode();
+  const optical = c.opticalProfile || {};
+  const contactBits = [c.phone, c.email, c.customerNumber].filter(Boolean).map(custEsc);
+  const accountBlock = `
     <div class="cust-balances">
       <div class="cust-bal ${loyalty.enabled ? '' : 'muted'}">
         <span>Loyalty points</span>
@@ -295,22 +301,20 @@ function renderCustomerDetail() {
         <small>${limit > 0 ? `limit ${pkr(limit)} · ${available >= 0 ? `${pkr(available)} free` : `${pkr(-available)} over`}` : 'no credit limit set'}</small>
       </div>
     </div>
-
     <div class="cust-actions">
       <button type="button" class="btn-nav-action" id="cust-btn-sell">Start sale</button>
       <button type="button" class="btn-nav-action ghost" id="cust-btn-payment" ${owed > 0.009 ? '' : 'disabled'}>Receive payment</button>
+      <button type="button" class="btn-nav-action ghost" id="cust-btn-adjust">Adjust balance</button>
       <button type="button" class="btn-nav-action ghost" id="cust-btn-credit">Issue store credit</button>
       <button type="button" class="btn-nav-action ghost" id="cust-btn-points">Adjust points</button>
       <button type="button" class="btn-nav-action ghost" id="cust-btn-statement">Print statement</button>
     </div>
-
     <div class="cust-stats">
       <div><span>Visits</span><b>${s.visits}</b></div>
       <div><span>Total spent</span><b>${pkr(s.totalSpent)}</b></div>
       <div><span>Avg. ticket</span><b>${pkr(s.avgTicket)}</b></div>
       <div><span>Last visit</span><b>${custDate(s.lastVisit)}</b></div>
     </div>
-
     <div class="cust-subtabs">
       <button type="button" data-ctab="activity" class="${tab === 'activity' ? 'active' : ''}">Account activity</button>
       <button type="button" data-ctab="sales" class="${tab === 'sales' ? 'active' : ''}">Purchases (${acc.sales.length})</button>
@@ -325,22 +329,64 @@ function renderCustomerDetail() {
         <tbody>${returnRows || '<tr><td colspan="4" class="cust-empty">No returns.</td></tr>'}</tbody></table>` : ''}
     </div>`;
 
+  panel.innerHTML = opticalPage ? `
+    <div class="opt-cust-page">
+      <div class="opt-cust-toolbar">
+        <button type="button" class="btn-nav-action ghost cust-detail-back" id="cust-btn-close">← Back to customers</button>
+        <div class="opt-cust-toolbar-actions">
+          <button type="button" class="btn-nav-action ghost" id="cust-btn-edit">Edit details</button>
+        </div>
+      </div>
+      <section class="opt-cust-hero">
+        <span class="cust-avatar lg">${custEsc(custInitials(c.name))}</span>
+        <div class="opt-cust-hero-main">
+          <h3>${custEsc(c.name)}</h3>
+          <div class="opt-cust-chips">
+            ${contactBits.map((bit) => `<span>${bit}</span>`).join('') || '<span>No contact details</span>'}
+          </div>
+        </div>
+        <div class="opt-cust-hero-stats">
+          <div><span>Last exam</span><b>${custEsc(optical.lastEyeExamDate || '—')}</b></div>
+          <div><span>PD</span><b>${custEsc(optical.pd || '—')}</b></div>
+          <div><span>Doctor</span><b>${custEsc(optical.doctorName || '—')}</b></div>
+          <div><span>Receivable</span><b>${pkr(c.receivableAmount ?? c.openingReceivable ?? 0)}</b></div>
+        </div>
+      </section>
+      ${window.OpticalProfile ? window.OpticalProfile.detailHtml(c.opticalProfile) : ''}
+      <section class="opt-section opt-account-section">
+        <div class="opt-section-head"><h4>Account</h4><p>Loyalty, credit and purchase history</p></div>
+        ${accountBlock}
+      </section>
+    </div>` : `
+    <div class="cust-detail-head">
+      <span class="cust-avatar lg">${custEsc(custInitials(c.name))}</span>
+      <div style="flex:1;min-width:0;">
+        <h3>${custEsc(c.name)}</h3>
+        <p>${[c.phone, c.email, c.companyName, c.customerNumber].filter(Boolean).map(custEsc).join(' · ') || 'No contact details'}</p>
+      </div>
+      <button type="button" class="btn-nav-action ghost sm" id="cust-btn-edit">Edit</button>
+      <button type="button" class="cust-close" id="cust-btn-close" title="Close">✕</button>
+    </div>
+    ${accountBlock}`;
+
   panel.querySelectorAll('[data-ctab]').forEach((btn) => btn.addEventListener('click', () => {
     custState.detailTab = btn.dataset.ctab;
     renderCustomerDetail();
   }));
-  document.getElementById('cust-btn-close').addEventListener('click', closeCustomerDetail);
-  document.getElementById('cust-btn-edit').addEventListener('click', () => openCustomerForm(c));
-  document.getElementById('cust-btn-sell').addEventListener('click', () => startSaleForCustomer(c));
-  document.getElementById('cust-btn-payment').addEventListener('click', () => openLedgerForm('PAYMENT'));
-  document.getElementById('cust-btn-credit').addEventListener('click', () => openLedgerForm('CREDIT'));
-  document.getElementById('cust-btn-points').addEventListener('click', () => openLedgerForm('POINTS'));
-  document.getElementById('cust-btn-statement').addEventListener('click', printCustomerStatement);
+  document.getElementById('cust-btn-close')?.addEventListener('click', closeCustomerDetail);
+  document.getElementById('cust-btn-edit')?.addEventListener('click', () => openCustomerForm(c));
+  document.getElementById('cust-btn-sell')?.addEventListener('click', () => startSaleForCustomer(c));
+  document.getElementById('cust-btn-payment')?.addEventListener('click', () => openLedgerForm('PAYMENT'));
+  document.getElementById('cust-btn-adjust')?.addEventListener('click', () => openLedgerForm('ADJUST'));
+  document.getElementById('cust-btn-credit')?.addEventListener('click', () => openLedgerForm('CREDIT'));
+  document.getElementById('cust-btn-points')?.addEventListener('click', () => openLedgerForm('POINTS'));
+  document.getElementById('cust-btn-statement')?.addEventListener('click', printCustomerStatement);
 }
 
 function closeCustomerDetail() {
   custState.selectedId = null;
   custState.account = null;
+  setOpticalDetailPage(false);
   const panel = document.getElementById('cust-detail');
   if (panel) {
     panel.classList.remove('open');
@@ -393,14 +439,39 @@ function custModal({ title, body, confirmLabel = 'Save', danger = false, onConfi
   return overlay;
 }
 
-function openCustomerForm(existing) {
-  const c = existing || {};
+async function openCustomerForm(existing) {
+  let c = existing || {};
   const isNew = !existing;
-  custModal({
+  if (!isNew && c.id && api.customers.getCloud) {
+    try {
+      const cloud = await api.customers.getCloud(c.id);
+      if (cloud?.success && cloud.data) c = { ...c, ...cloud.data };
+    } catch (_) { /* use local customer if cloud is unavailable */ }
+  }
+  if (!isNew && c.id && api.customers.getAccount) {
+    try {
+      const acc = await api.customers.getAccount(c.id);
+      if (acc?.success && acc.data) {
+        c = { ...c, ...(acc.data.customer || {}), balances: acc.data.balances || c.balances };
+      }
+    } catch (_) { /* keep the customer row if account lookup fails */ }
+  }
+  let previewNumber = c.customerNumber || '';
+  if (isNew && api.pos.getNextCustomerNumber) {
+    try {
+      const next = await api.pos.getNextCustomerNumber();
+      previewNumber = next?.data?.customerNumber || previewNumber;
+    } catch (_) { /* backend still generates the ID on save */ }
+  }
+  const receivableValue = money(c.balances?.accountBalance ?? c.receivableAmount ?? c.openingReceivable) || '';
+  const opticalForm = opticalCustomersMode() && window.OpticalProfile;
+  const overlay = custModal({
     title: isNew ? 'New customer' : `Edit ${c.name}`,
     confirmLabel: isNew ? 'Create customer' : 'Save changes',
     body: `
       <div class="cust-form-grid">
+        <label>Client ID<input id="cf-id" value="${custEsc(previewNumber || 'Auto-generated')}" readonly /></label>
+        <label>Receivable amount<input id="cf-receivable" type="number" min="0" step="0.01" value="${custEsc(receivableValue)}" placeholder="0.00" /></label>
         <label class="span2">Full name *<input id="cf-name" value="${custEsc(c.name || '')}" /></label>
         <label>Phone<input id="cf-phone" value="${custEsc(c.phone || '')}" /></label>
         <label>Email<input id="cf-email" type="email" value="${custEsc(c.email || '')}" /></label>
@@ -414,10 +485,16 @@ function openCustomerForm(existing) {
             <option value="ALLOW" ${String(c.creditPolicy).toUpperCase() === 'ALLOW' ? 'selected' : ''}>Allow</option>
           </select>
         </label>
-        <label class="span2">Notes<textarea id="cf-notes" rows="2">${custEsc(c.notes || '')}</textarea></label>
-      </div>`,
+        ${opticalForm ? `<label class="span2">Notes<textarea id="cf-notes" rows="2">${custEsc(c.notes || '')}</textarea></label>` : ''}
+      </div>
+      ${opticalForm ? window.OpticalProfile.formHtml(c.opticalProfile) : ''}`,
     onConfirm: async (root) => {
-      const val = (id) => root.querySelector(id).value.trim();
+      const val = (id) => {
+        const el = root.querySelector(id);
+        return el ? String(el.value || '').trim() : '';
+      };
+      const receivableAmount = Number(val('#cf-receivable')) || 0;
+      if (receivableAmount < 0) return 'Receivable amount cannot be negative.';
       const patch = {
         name: val('#cf-name'),
         phone: val('#cf-phone'),
@@ -427,7 +504,9 @@ function openCustomerForm(existing) {
         creditLimit: Number(val('#cf-limit')) || 0,
         creditPolicy: val('#cf-policy'),
         notes: val('#cf-notes'),
+        receivableAmount,
       };
+      if (opticalForm) patch.opticalProfile = window.OpticalProfile.readForm(root);
       if (!patch.name) return 'Customer name is required.';
       let res;
       if (isNew) {
@@ -442,6 +521,10 @@ function openCustomerForm(existing) {
       return '';
     },
   });
+  if (opticalForm) {
+    const box = overlay.querySelector('.cust-modal');
+    if (box) box.style.width = 'min(720px, 100%)';
+  }
 }
 
 function openLedgerForm(kind) {
@@ -461,6 +544,14 @@ function openLedgerForm(kind) {
           <select id="lf-method"><option>Cash</option><option>Card</option><option>Bank Transfer</option><option>Mobile Wallet</option><option>Cheque</option></select>
         </label>
         <label class="span2">Note<input id="lf-note" placeholder="Optional" /></label>
+      </div>`;
+  } else if (kind === 'ADJUST') {
+    title = 'Adjust balance due';
+    body = `
+      <p class="cust-hint">${custEsc(c.name)} currently owes <b>${pkr(b.accountBalance)}</b>. Enter the new balance due.</p>
+      <div class="cust-form-grid">
+        <label>New balance due<input id="lf-amount" type="number" min="0" step="0.01" value="${money(b.accountBalance).toFixed(2)}" /></label>
+        <label class="span2">Reason *<input id="lf-note" placeholder="e.g. Opening balance correction" /></label>
       </div>`;
   } else if (kind === 'CREDIT') {
     title = 'Store credit';
@@ -488,13 +579,18 @@ function openLedgerForm(kind) {
   custModal({
     title,
     body,
-    confirmLabel: kind === 'PAYMENT' ? 'Record payment' : 'Save',
+    confirmLabel: kind === 'PAYMENT' ? 'Record payment' : kind === 'ADJUST' ? 'Save balance' : 'Save',
     onConfirm: async (root) => {
       const q = (sel) => root.querySelector(sel);
       const note = q('#lf-note')?.value.trim() || '';
       let entry;
       if (kind === 'PAYMENT') {
         entry = { action: 'PAYMENT', amount: Number(q('#lf-amount').value), method: q('#lf-method').value, note };
+      } else if (kind === 'ADJUST') {
+        const amount = Number(q('#lf-amount').value);
+        if (!Number.isFinite(amount) || amount < 0) return 'Enter a valid balance due.';
+        if (!note) return 'A reason is required for adjustments.';
+        entry = { action: 'ACCOUNT_SET', amount, note };
       } else if (kind === 'CREDIT') {
         const amount = Number(q('#lf-amount').value) || 0;
         entry = q('#lf-action').value === 'CREDIT_ISSUE'
@@ -662,8 +758,17 @@ function printPaymentReceipt(c, entry, balances) {
     const tr = e.target.closest('tr[data-id]');
     if (tr) openCustomerAccount(tr.dataset.id);
   });
+  document.getElementById('cust-detail')?.addEventListener('click', (e) => {
+    if (e.target.closest('#cust-btn-close')) closeCustomerDetail();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && opticalCustomersMode() && custState.selectedId) closeCustomerDetail();
+  });
   document.getElementById('cust-btn-new')?.addEventListener('click', () => openCustomerForm(null));
   document.getElementById('cust-btn-loyalty')?.addEventListener('click', openLoyaltySettings);
   document.getElementById('cust-btn-refresh')?.addEventListener('click', loadCustomersTab);
-  document.querySelector('.tab-btn[data-tab="customers"]')?.addEventListener('click', loadCustomersTab);
+  document.querySelector('.tab-btn[data-tab="customers"]')?.addEventListener('click', () => {
+    if (opticalCustomersMode() && custState.selectedId) closeCustomerDetail();
+    loadCustomersTab();
+  });
 })();

@@ -324,6 +324,18 @@ function createCustomer(token, payload) {
   return request(token, 'POST', '/api/warehouse/customers', payload);
 }
 
+function getCustomer(token, id) {
+  return request(token, 'GET', `/api/warehouse/customers/${encodeURIComponent(id)}`);
+}
+
+function getNextCustomerNumber(token) {
+  return request(token, 'GET', '/api/warehouse/customers/next-number');
+}
+
+function updateCustomer(token, id, payload) {
+  return request(token, 'PUT', `/api/warehouse/customers/${encodeURIComponent(id)}`, payload);
+}
+
 function getCustomerCreditInfo(token, customerId) {
   return request(token, 'GET', `/api/warehouse/customers/${customerId}/credit-info`);
 }
@@ -462,6 +474,21 @@ function addStockIn(token, payload) {
   return request(token, 'POST', '/api/warehouse/stock/in', payload);
 }
 
+function addStockOut(token, payload) {
+  return request(token, 'POST', '/api/warehouse/stock/out', payload);
+}
+
+function listStockMovements(token, params = {}) {
+  const query = new URLSearchParams();
+  const src = params && typeof params === 'object' ? params : {};
+  if (src.limit) query.set('limit', String(src.limit));
+  if (src.page) query.set('page', String(src.page));
+  if (src.type) query.set('type', String(src.type));
+  if (src.productId) query.set('productId', String(src.productId));
+  const qs = query.toString();
+  return request(token, 'GET', `/api/warehouse/stock/movements${qs ? `?${qs}` : ''}`);
+}
+
 function getRecipe(token, menuProductId) {
   return request(token, 'GET', `/api/pos/recipes/${encodeURIComponent(menuProductId)}`);
 }
@@ -512,6 +539,9 @@ module.exports = {
   getCategories,
   searchCustomers,
   createCustomer,
+  getCustomer,
+  getNextCustomerNumber,
+  updateCustomer,
   getCustomerCreditInfo,
   listLocations,
   getReceiptSettings,
@@ -554,6 +584,8 @@ module.exports = {
   listCompanyUsers,
   updateCompanyUser,
   addStockIn,
+  addStockOut,
+  listStockMovements,
   getRecipe,
   saveRecipe,
   deleteRecipe,

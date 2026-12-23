@@ -2921,6 +2921,7 @@ function registerIpc() {
             reason: `Sales Return (Original Inv: ${payload.saleId})`,
             reference: saved.id || '',
             notes: 'Restocked via sales return flow.',
+            syncStatus: 'SYNCED',
           });
         }
       }
@@ -3265,9 +3266,34 @@ function registerIpc() {
       ...payload,
     };
     try {
+      const cloud = await posApi.createCustomer(auth.session.accessToken, {
+        name: created.name,
+        email: created.email || undefined,
+        phone: created.phone || undefined,
+        company: payload?.company || payload?.companyName || undefined,
+        customerType: created.customerType || 'Individual',
+        taxId: payload?.taxId,
+        notes: payload?.notes,
+        creditLimit: payload?.creditLimit,
+        creditPolicy: payload?.creditPolicy,
+        opticalProfile: payload?.opticalProfile,
+        receivableAmount: payload?.receivableAmount,
+      });
+      if (cloud?.success && cloud.data) {
+        Object.assign(created, cloud.data, { opticalProfile: cloud.data.opticalProfile || payload?.opticalProfile || null });
+      }
+    } catch (cloudErr) {
+      console.warn('[pos:createCustomer] cloud save skipped', cloudErr.message);
+    }
+    try {
       masterSqlite.upsertCustomer(created);
       const cached = localDb.getCustomers() || [];
       localDb.saveCustomers([created, ...cached.filter((c) => (c.id || c._id) !== created.id)]);
+      const openingDue = roundMoney(payload?.receivableAmount ?? created.receivableAmount ?? created.openingReceivable ?? 0);
+      if (openingDue > 0 && created.id) {
+        masterSqlite.getCustomerBalances(created.id);
+        setCustomerAccountBalance(created.id, openingDue, 'Opening receivable', currentUserId(auth.session?.user));
+      }
     } catch (err) {
       console.warn('[pos:createCustomer] local save failed', err.message);
     }
@@ -3365,26 +3391,91 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('customers:getCloud', async (_event, id) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      if (!id || String(id).startsWith('local-cust-')) {
+        masterSqlite.reloadFromDiskSafe();
+        const local = masterSqlite.searchCustomers({ query: '', limit: 1_000_000 }).find((c) => c.id === id);
+        return local ? { success: true, data: local } : { success: false, message: 'Customer not found' };
+      }
+      const cloud = await posApi.getCustomer(auth.session.accessToken, id);
+      if (cloud?.success && cloud.data) {
+        try { masterSqlite.upsertCustomer(cloud.data); } catch (_) { /* local cache is best-effort */ }
+      }
+      return cloud;
+    } catch (err) {
+      return { success: false, message: err.message || 'Failed to load customer' };
+    }
+  });
+
+  ipcMain.handle('pos:getNextCustomerNumber', async () => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      return await posApi.getNextCustomerNumber(auth.session.accessToken);
+    } catch (err) {
+      return { success: false, message: err.message || 'Failed to generate customer ID' };
+    }
+  });
+
   ipcMain.handle('customers:update', async (_event, { id, patch }) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
       masterSqlite.reloadFromDiskSafe();
-      const allowed = ['name', 'phone', 'email', 'companyName', 'customerType', 'taxId', 'creditLimit', 'creditPolicy', 'creditTerms', 'notes', 'address'];
+      const allowed = ['name', 'phone', 'email', 'companyName', 'customerType', 'taxId', 'creditLimit', 'creditPolicy', 'creditTerms', 'notes', 'address', 'opticalProfile', 'receivableAmount'];
       const clean = {};
       for (const key of allowed) if (patch && patch[key] !== undefined) clean[key] = patch[key];
       if (clean.creditLimit !== undefined) clean.creditLimit = Math.max(0, Number(clean.creditLimit) || 0);
       if (clean.name !== undefined && !String(clean.name).trim()) return { success: false, message: 'Name is required' };
       const updated = masterSqlite.updateCustomerFields(id, clean);
-      return { success: true, data: updated };
+      if (id && !String(id).startsWith('local-cust-')) {
+        try {
+          const cloud = await posApi.updateCustomer(auth.session.accessToken, id, {
+            ...clean,
+            company: clean.companyName,
+            receivableAmount: clean.receivableAmount,
+          });
+          if (cloud?.success && cloud.data) {
+            try { masterSqlite.upsertCustomer({ ...updated, ...cloud.data }); } catch (_) { /* ignore */ }
+          }
+        } catch (cloudErr) {
+          console.warn('[customers:update] cloud save skipped', cloudErr.message);
+        }
+      }
+      if (clean.receivableAmount !== undefined) {
+        setCustomerAccountBalance(id, clean.receivableAmount, 'Receivable updated from customer form', currentUserId(auth.session?.user));
+      }
+      return { success: true, data: { ...updated, balances: masterSqlite.getCustomerBalances(id) } };
     } catch (err) {
       return { success: false, message: err.message || 'Failed to update customer' };
     }
   });
 
+  function setCustomerAccountBalance(customerId, targetAmount, note, createdBy) {
+    const target = Math.max(0, roundMoney(targetAmount));
+    masterSqlite.getCustomerBalances(customerId);
+    const current = masterSqlite.getCustomerBalances(customerId).accountBalance;
+    const delta = roundMoney(target - current);
+    if (Math.abs(delta) < 0.009) return masterSqlite.getCustomerBalances(customerId);
+    masterSqlite.addCustomerLedgerEntries([{
+      customerId,
+      kind: 'ACCOUNT',
+      type: current === 0 && delta > 0 ? 'OPENING' : 'ADJUST',
+      amount: delta,
+      note: note || 'Balance due adjusted',
+      createdBy: createdBy || '',
+      reference: `Adjust ${new Date().toISOString().slice(0, 10)}`,
+    }]);
+    return masterSqlite.getCustomerBalances(customerId);
+  }
+
   /**
    * Manual account actions from the Customers screen:
    *   PAYMENT       — customer pays down their on-account balance (cash/card/…)
+   *   ACCOUNT_SET   — set the customer's balance due to a new amount
    *   CREDIT_ISSUE  — issue store credit (goodwill / gift) ; CREDIT_ADJUST ± correction
    *   POINTS_ADJUST — ± points with a reason
    */
@@ -3406,6 +3497,11 @@ function registerIpc() {
         if (!(amount > 0)) return { success: false, message: 'Enter the amount received' };
         if (amount > bal.accountBalance + 0.009) return { success: false, message: `Balance due is only ${bal.accountBalance.toFixed(2)}` };
         row = { kind: 'ACCOUNT', type: 'PAYMENT', amount: -amount, note: note || `Payment received (${entry.method || 'Cash'})`, reference: entry.method || 'Cash' };
+      } else if (action === 'ACCOUNT_SET') {
+        if (amount < 0) return { success: false, message: 'Balance due cannot be negative' };
+        if (!note) return { success: false, message: 'A reason is required for adjustments' };
+        const balances = setCustomerAccountBalance(customerId, amount, note, createdBy);
+        return { success: true, data: balances };
       } else if (action === 'CREDIT_ISSUE') {
         if (!(amount > 0)) return { success: false, message: 'Enter the store credit amount' };
         row = { kind: 'CREDIT', type: 'ISSUE', amount, note: note || 'Store credit issued' };
@@ -4085,7 +4181,7 @@ function registerIpc() {
   });
 
   // ── Local Stock Movements (offline-first inventory receiving) ─────────────
-  handle('pos:addStockIn', async (_event, payload) => {
+  handle('pos:addStockIn', (_event, payload) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
@@ -4114,59 +4210,8 @@ function registerIpc() {
         return { success: false, message: 'Valid quantity is required' };
       }
 
-      // Prefer server posting so inventory ledger + accounting stay authoritative
-      const token = auth.session?.accessToken || auth.result?.accessToken || auth.accessToken;
-      if (token && typeof posApi.addStockIn === 'function') {
-        const remote = await posApi.addStockIn(token, {
-          productId,
-          quantity: stockType === 'box' ? baseQty : enteredQty,
-          unitCost,
-          stockType,
-          stockSourceReason: stockSourceReason || (String(reason).toLowerCase().includes('opening') ? 'opening_stock' : 'supplier_credit'),
-          supplierId,
-          supplierName,
-          reference,
-          notes,
-          boxCount,
-          piecesPerBox,
-          unitName,
-          productUnitId,
-          conversionFactor: stockType === 'box' ? (parseFloat(piecesPerBox) || factor) : factor,
-          locationId,
-          idempotencyKey,
-          batchNumber,
-          expiryDate,
-        });
-        if (remote?.success) {
-          // Mirror base qty + movement into local cache for offline POS / Stock In history
-          try {
-            const { previousStock, newStock, productName, unit } =
-              masterSqlite.adjustProductStockLocally(productId, baseQty);
-            masterSqlite.addStockMovement({
-              productId,
-              productName,
-              type: 'stock_in',
-              quantity: baseQty,
-              previousStock,
-              newStock,
-              unit: unitName || unit || 'Pcs',
-              unitCost: parseFloat(unitCost) || 0,
-              stockType,
-              reason: reason || stockSourceReason || 'Stock In',
-              supplierId,
-              supplierName,
-              reference,
-              notes,
-            });
-          } catch (_) { /* ignore local mirror errors */ }
-          return remote;
-        }
-        // Fall through to local if offline / server rejected transiently
-        if (remote && !remote.retryable && remote.status && remote.status < 500) {
-          return remote;
-        }
-      }
-
+      const sourceReason = stockSourceReason
+        || (String(reason).toLowerCase().includes('opening') ? 'opening_stock' : 'physical_adjustment_in');
       const { previousStock, newStock, productName } = masterSqlite.adjustProductStockLocally(productId, baseQty);
       const product = masterSqlite.listProducts().find(p => p.id === productId);
       const unit = unitName || product?.stockUnitName || product?.stockUnit || 'Pcs';
@@ -4174,6 +4219,29 @@ function registerIpc() {
         productId, productName, type: 'stock_in', quantity: baseQty,
         previousStock, newStock, unit, unitCost: parseFloat(unitCost) || 0,
         stockType, reason, supplierId, supplierName, reference, notes,
+        sourceReason,
+        payload: {
+          productId,
+          quantity: stockType === 'box' ? enteredQty : enteredQty,
+          unitCost,
+          stockType,
+          stockSourceReason: sourceReason,
+          supplierId,
+          supplierName,
+          reference: reference || '',
+          notes,
+          boxCount,
+          piecesPerBox,
+          unitName,
+          productUnitId,
+          conversionFactor: stockType === 'box' ? (parseFloat(piecesPerBox) || factor) : factor,
+          locationId,
+          idempotencyKey: idempotencyKey || null,
+          batchNumber,
+          expiryDate,
+          enteredQuantity: enteredQty,
+          baseQuantity: baseQty,
+        },
       });
       return {
         success: true,
@@ -4211,6 +4279,16 @@ function registerIpc() {
         productId, productName, type: 'stock_out', quantity: qty,
         previousStock, newStock, unit, unitCost: parseFloat(unitCost) || 0,
         stockType: 'bulk', reason, reference, notes,
+        sourceReason: payload?.stockOutReason || 'physical_adjustment_out',
+        payload: {
+          productId,
+          quantity: qty,
+          unitCost,
+          stockOutReason: payload?.stockOutReason || 'physical_adjustment_out',
+          reason: payload?.stockOutReason || 'physical_adjustment_out',
+          reference: reference || '',
+          notes,
+        },
       });
       return { success: true, data: { movement, previousStock, newStock } };
     } catch (err) {

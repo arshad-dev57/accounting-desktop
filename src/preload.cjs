@@ -79,6 +79,7 @@ const ALLOWED_CHANNELS = new Set([
   'pos:getCategories',
   'pos:searchCustomers',
   'pos:createCustomer',
+  'pos:getNextCustomerNumber',
   'pos:getCustomerCreditInfo',
   'pos:getReceiptSettings',
   'pos:getInvoiceSerial',
@@ -137,6 +138,7 @@ const ALLOWED_CHANNELS = new Set([
   'customers:search',
   'customers:listAccounts',
   'customers:getAccount',
+  'customers:getCloud',
   'customers:update',
   'customers:postEntry',
   'reports:getData',
@@ -308,6 +310,7 @@ contextBridge.exposeInMainWorld('bisonDesktop', {
     getCategories: (paramsString) => invoke('pos:getCategories', paramsString),
     searchCustomers: (q, limit) => invoke('pos:searchCustomers', { q, limit }),
     createCustomer: (payload) => invoke('pos:createCustomer', payload),
+    getNextCustomerNumber: () => invoke('pos:getNextCustomerNumber'),
     getCustomerCreditInfo: (customerId) => invoke('pos:getCustomerCreditInfo', customerId),
     getReceiptSettings: () => invoke('pos:getReceiptSettings'),
     getInvoiceSerial: () => invoke('pos:getInvoiceSerial'),
@@ -370,8 +373,9 @@ contextBridge.exposeInMainWorld('bisonDesktop', {
     search: (q, limit) => invoke('customers:search', { q, limit }),
     listAccounts: (params) => invoke('customers:listAccounts', params),
     getAccount: (id) => invoke('customers:getAccount', id),
+    getCloud: (id) => invoke('customers:getCloud', id),
     update: (id, patch) => invoke('customers:update', { id, patch }),
-    /** { customerId, action: PAYMENT|CREDIT_ISSUE|CREDIT_ADJUST|POINTS_ADJUST, amount?, points?, method?, note? } */
+    /** { customerId, action: PAYMENT|ACCOUNT_SET|CREDIT_ISSUE|CREDIT_ADJUST|POINTS_ADJUST, amount?, points?, method?, note? } */
     postEntry: (entry) => invoke('customers:postEntry', entry),
   },
   reports: {

@@ -126,16 +126,97 @@ async function pushPendingSuppliers(accessToken) {
   };
 }
 
+function stockMovementPushPayload(row) {
+  const extra = row.payload && typeof row.payload === 'object' ? row.payload : {};
+  const reference = String(extra.reference || row.reference || '').trim();
+  if (row.type === 'stock_out') {
+    return {
+      productId: row.productId,
+      quantity: Number(extra.quantity ?? row.quantity) || 0,
+      unitCost: Number(extra.unitCost ?? row.unitCost) || 0,
+      stockOutReason: extra.stockOutReason || row.sourceReason || 'physical_adjustment_out',
+      reason: extra.stockOutReason || row.sourceReason || 'physical_adjustment_out',
+      reference,
+      notes: extra.notes || row.notes || '',
+    };
+  }
+  return {
+    productId: row.productId,
+    quantity: Number(extra.quantity ?? extra.enteredQuantity ?? row.quantity) || 0,
+    unitCost: Number(extra.unitCost ?? row.unitCost) || 0,
+    stockType: extra.stockType || row.stockType || 'bulk',
+    stockSourceReason: extra.stockSourceReason || row.sourceReason || 'physical_adjustment_in',
+    supplierId: extra.supplierId || row.supplierId || null,
+    supplierName: extra.supplierName || row.supplierName || null,
+    reference,
+    notes: extra.notes || row.notes || '',
+    boxCount: extra.boxCount,
+    piecesPerBox: extra.piecesPerBox,
+    unitName: extra.unitName || row.unit || null,
+    conversionFactor: extra.conversionFactor,
+    locationId: extra.locationId || null,
+    idempotencyKey: extra.idempotencyKey || `pos-stock-${row.id}`,
+    batchNumber: extra.batchNumber || null,
+    expiryDate: extra.expiryDate || null,
+  };
+}
+
+async function pushPendingStockMovements(accessToken) {
+  const pending = masterSqlite.listPendingStockMovements();
+  if (!pending.length) return { success: true, pushed: 0, failed: 0 };
+  let pushed = 0;
+  let failed = 0;
+  const errors = [];
+  for (const row of pending) {
+    try {
+      const body = stockMovementPushPayload(row);
+      const res = row.type === 'stock_out'
+        ? await posApi.addStockOut(accessToken, body)
+        : await posApi.addStockIn(accessToken, body);
+      if (!res.success) {
+        masterSqlite.markStockMovementFailed(row.id);
+        failed += 1;
+        errors.push(res.message || `Stock ${row.type} failed for ${row.productName}`);
+        continue;
+      }
+      masterSqlite.markStockMovementSynced(row.id);
+      pushed += 1;
+    } catch (err) {
+      masterSqlite.markStockMovementFailed(row.id);
+      failed += 1;
+      errors.push(err.message || String(err));
+    }
+  }
+  return {
+    success: failed === 0,
+    pushed,
+    failed,
+    message: errors.length ? errors.slice(0, 3).join('; ') : undefined,
+  };
+}
+
 async function pushPendingCatalog(accessToken) {
   const pending = masterSqlite.listPendingSync();
   const total =
     pending.categories.length + pending.subcategories.length + pending.products.length;
   const pendingSuppliers = masterSqlite.listPendingSuppliers();
-  if (!total && !pendingSuppliers.length) {
+  const pendingStock = masterSqlite.listPendingStockMovements();
+  if (!total && !pendingSuppliers.length && !pendingStock.length) {
     return {
       success: true,
       pushed: false,
-      summary: { categories: 0, subcategories: 0, products: 0, suppliers: 0, failed: 0 },
+      summary: { categories: 0, subcategories: 0, products: 0, suppliers: 0, stockMovements: 0, failed: 0 },
+    };
+  }
+
+  const stockPush = await pushPendingStockMovements(accessToken);
+  if (!stockPush.success) {
+    return {
+      success: false,
+      retryable: true,
+      code: 'STOCK_PUSH_FAILED',
+      message: stockPush.message || 'Failed to upload local stock changes to the cloud',
+      summary: { categories: 0, subcategories: 0, products: 0, suppliers: 0, stockMovements: stockPush.pushed || 0, failed: stockPush.failed || 0 },
     };
   }
 
@@ -169,7 +250,7 @@ async function pushPendingCatalog(accessToken) {
       retryable: true,
       code: 'SUPPLIER_PUSH_FAILED',
       message: suppPush.message || 'Failed to upload local suppliers to the cloud',
-      summary: { ...catalogSummary, suppliers: suppPush.pushed || 0, failed: suppPush.failed || 0 },
+      summary: { ...catalogSummary, suppliers: suppPush.pushed || 0, stockMovements: stockPush.pushed || 0, failed: suppPush.failed || 0 },
     };
   }
 
@@ -180,9 +261,11 @@ async function pushPendingCatalog(accessToken) {
     summary: {
       ...catalogSummary,
       suppliers: suppPush.pushed || 0,
-      failed: (catalogSummary.failed || 0) + (suppPush.failed || 0),
+      stockMovements: stockPush.pushed || 0,
+      failed: (catalogSummary.failed || 0) + (suppPush.failed || 0) + (stockPush.failed || 0),
     },
     supplierPush: suppPush,
+    stockPush,
   };
 }
 
@@ -250,6 +333,9 @@ function mapLiveProduct(p) {
     taxRate: Number(p.taxRate || 0),
     taxType: p.taxType || 'Exclusive',
     currentStock: Number(p.currentStock ?? p.availableStock ?? 0),
+    openingStockPosted: p.openingStockPosted === true || p.opening_stock_posted === true,
+    brandName: p.brandName || p.brand || '',
+    tags: Array.isArray(p.tags) ? p.tags : (p.tags ? String(p.tags).split(',').map((t) => t.trim()).filter(Boolean) : []),
     stockUnitName: p.stockUnitName || p.stockUnit || 'Pcs',
     stockUnit: p.stockUnit || p.stockUnitName || 'Pcs',
     purchaseUnitName: p.purchaseUnitName || p.stockUnitName || p.stockUnit || 'Pcs',

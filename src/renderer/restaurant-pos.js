@@ -255,7 +255,13 @@ document.getElementById('btn-refresh')?.addEventListener('click', async () => {
 });
 document.getElementById('btn-pos')?.addEventListener('click', () => api.pos.enterSell());
 document.getElementById('btn-mgmt')?.addEventListener('click', () => api.pos.enterManagement());
-document.getElementById('btn-logout')?.addEventListener('click', () => api.auth.logout());
+document.getElementById('btn-logout')?.addEventListener('click', () => {
+  if (typeof window.btConfirmSignOut === 'function') {
+    void window.btConfirmSignOut();
+    return;
+  }
+  api.auth.logout();
+});
 document.getElementById('station-filter')?.addEventListener('change', (e) => {
   stationId = e.target.value || '';
   refreshKitchen().catch(() => {});

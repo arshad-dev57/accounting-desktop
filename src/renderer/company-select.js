@@ -105,6 +105,10 @@ continueBtn.addEventListener('click', async () => {
 });
 
 logoutBtn.addEventListener('click', () => {
+  if (typeof window.btConfirmSignOut === 'function') {
+    void window.btConfirmSignOut();
+    return;
+  }
   api.auth.logout();
 });
 

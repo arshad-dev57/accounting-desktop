@@ -10,8 +10,9 @@ dotenv.config({ path: path.join(__dirname, '..', '.env.local'), override: true }
 
 const DEFAULT_LOCAL = 'http://127.0.0.1:3000';
 const DEFAULT_PROD = 'https://app.bisonstechs.com';
-/** Packaged builds have no .env — this must be the live Bisonstechs Railway API. */
-const DEFAULT_API = 'https://bisonstechserpbackend-production.up.railway.app';
+/** Packaged / GitHub Actions builds have no .env — this is the live Railway API. */
+const LIVE_API = 'https://accountbackend-production-eaf5.up.railway.app';
+const DEFAULT_API = LIVE_API;
 
 function stripSlash(url) {
   return String(url || '').trim().replace(/\/+$/, '');
@@ -42,6 +43,13 @@ function resolveAppUrl(isPackaged) {
 }
 
 function resolveApiUrl() {
+  // Packaged installers from GitHub Actions must always talk to the live Railway API.
+  try {
+    const { app } = require('electron');
+    if (app?.isPackaged) return LIVE_API;
+  } catch {
+    /* renderer/config callers without electron */
+  }
   const fromEnv = normalizeLocalApiUrl(process.env.ELECTRON_API_URL);
   if (fromEnv) return fromEnv;
   return DEFAULT_API;
@@ -89,6 +97,7 @@ module.exports = {
   DEFAULT_LOCAL,
   DEFAULT_PROD,
   DEFAULT_API,
+  LIVE_API,
   TITLEBAR_HEIGHT: 36,
   resolveAppUrl,
   resolveApiUrl,

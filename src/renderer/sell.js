@@ -39,6 +39,7 @@ function restaurantFmtTime(iso) {
 }
 
 let isRestaurantPos = false;
+let isOpticalPos = false;
 const restaurantOrderVersions = new Map();
 const restaurantReadyFilters = {
   tableLabel: '',
@@ -1094,6 +1095,7 @@ async function boot() {
   try { loadLocalSettings(); } catch (e) { window.__bootSteps.push('loadLocalSettings err: ' + e.message); }
 
   await setupRestaurantUi();
+  await setupOpticalUi();
 
   // 1. Get shift
   window.__bootSteps.push('calling getCurrentShift');
@@ -1239,6 +1241,50 @@ async function setupRestaurantUi() {
 
 }
 
+async function setupOpticalUi() {
+  let session;
+  try {
+    session = await api.auth.getSession();
+  } catch {
+    return;
+  }
+  const user = session?.user || {};
+  if (resolvePosMode(user) !== 'optical') return;
+  isOpticalPos = true;
+  document.documentElement.classList.add('pos-mode-optical');
+  document.body.classList.add('pos-mode-optical');
+  const brand = document.getElementById('company-brand-name') || document.querySelector('.top-brand b');
+  const companyName =
+    companyProfile?.companyName ||
+    companyProfile?.company?.name ||
+    companyProfile?.organizationName ||
+    '';
+  if (brand) brand.textContent = companyName ? `${companyName} · Optical` : 'Optical POS';
+  const search = document.getElementById('customer-search-input');
+  if (search) search.placeholder = 'Search customer (name, phone, Rx)...';
+  const opticalWrap = document.getElementById('pf-optical-wrap');
+  if (opticalWrap) opticalWrap.style.display = 'block';
+  const nameInp = document.getElementById('pf-name');
+  if (nameInp && !nameInp.placeholder) nameInp.placeholder = 'e.g., Ray-Ban Aviator / Daily lenses';
+}
+
+function opticalEnabled() {
+  return !!isOpticalPos;
+}
+
+function renderSelectedCustomerOptical(customer) {
+  const card = document.getElementById('cust-optical-card');
+  if (!card) return;
+  if (!opticalEnabled()) {
+    card.classList.add('hidden');
+    card.innerHTML = '';
+    return;
+  }
+  const html = window.OpticalProfile ? window.OpticalProfile.detailHtml(customer?.opticalProfile) : '';
+  card.innerHTML = html;
+  card.classList.toggle('hidden', !html);
+}
+
 function applyRestaurantBranding(user) {
   document.documentElement.classList.add('pos-mode-restaurant');
   document.body.classList.add('pos-mode-restaurant');
@@ -1259,7 +1305,11 @@ function applyRestaurantBranding(user) {
   const productsTab = document.querySelector('.tab-btn[data-tab="products"] span');
   if (productsTab) productsTab.textContent = 'Items';
   const productsHeading = document.querySelector('#tab-products h2');
-  if (productsHeading) productsHeading.textContent = 'Items';
+  if (productsHeading) {
+    const countEl = document.getElementById('prod-total-count');
+    productsHeading.textContent = 'Items ';
+    if (countEl) productsHeading.appendChild(countEl);
+  }
   const prodAdd = document.getElementById('prod-add');
   if (prodAdd) prodAdd.textContent = '+ Add Item';
   const prodFormTitle = document.getElementById('prod-form-title');
@@ -1735,10 +1785,22 @@ async function runPushToCloud({ retryFailed = false } = {}) {
     const retFailList = returnResults.filter((r) => r.status === 'failed');
     const retFail = retFailList.length;
     const catPushed = Number(catalogPush?.pushed || catalogPush?.data?.pushed || 0);
+    const stockPushed = Number(catalogPush?.summary?.stockMovements || catalogPush?.stockPush?.pushed || 0);
+    const stockFailed = Number(catalogPush?.summary?.failed || 0) && catalogPush?.code === 'STOCK_PUSH_FAILED'
+      ? Number(catalogPush?.summary?.failed || 0)
+      : Number(catalogPush?.stockPush?.failed || 0);
     const accPushed = Number(accountsPush?.pushed || accountsPush?.data?.pushed || 0);
     const accFailed = Number(accountsPush?.failed || accountsPush?.data?.failed || 0);
 
-    const summary = `Push done · sales ${saleOk}/${saleResults.length || 0}, returns ${retOk}/${returnResults.length || 0}, catalog ${catPushed}, accounts ${accPushed}${saleFail || retFail || accFailed ? ` · failed ${saleFail + retFail + accFailed}` : ''}`;
+    if (catalogPush && catalogPush.success === false) {
+      const failMsg = catalogPush.message || 'Catalog / stock push failed';
+      showToast(failMsg, 'error');
+      setCloudSyncMsg(failMsg);
+      appendCloudSyncLog(failMsg, 'error');
+      return;
+    }
+
+    const summary = `Push done · sales ${saleOk}/${saleResults.length || 0}, returns ${retOk}/${returnResults.length || 0}, catalog ${catPushed}, stock ${stockPushed}, accounts ${accPushed}${saleFail || retFail || accFailed || stockFailed ? ` · failed ${saleFail + retFail + accFailed + stockFailed}` : ''}`;
     localStorage.setItem('pos_last_push_at', new Date().toISOString());
     showToast(summary, saleFail || retFail || accFailed ? 'error' : 'success');
     setCloudSyncMsg(summary);
@@ -1864,6 +1926,8 @@ async function runGetFromCloud() {
     await updateOfflineCount();
   }
 }
+
+window.runPushToCloud = runPushToCloud;
 
 (function wireCloudSyncSettings() {
   document.getElementById('btn-push-to-cloud')?.addEventListener('click', () => {
@@ -3135,9 +3199,11 @@ customerSearchInp.addEventListener('input', () => {
       res.data.forEach(c => {
         const item = document.createElement('div');
         item.className = 'cust-item';
+        const rx = window.OpticalProfile ? window.OpticalProfile.summary(c.opticalProfile) : '';
         item.innerHTML = `
           <b>${c.name}</b>
           <span>Phone: ${c.phone || 'N/A'} | Email: ${c.email || 'N/A'}</span>
+          ${rx ? `<span>${rx}</span>` : ''}
         `;
         item.addEventListener('click', () => {
           selectCustomer(c);
@@ -3157,7 +3223,43 @@ function openAddCustomerModal(prefillName = '') {
   if (customerDropdown) customerDropdown.style.display = 'none';
   const nameEl = document.getElementById('cust-new-name');
   if (nameEl) nameEl.value = String(prefillName || '').trim();
+  const opticalBox = document.getElementById('cust-new-optical');
+  const limitedBox = document.getElementById('cust-new-limited');
+  const typeWrap = document.getElementById('cust-new-type-wrap');
+  const modalBox = document.querySelector('#modal-add-customer .modal-box');
+  const scroll = document.getElementById('cust-new-scroll');
+  const optical = opticalEnabled() && window.OpticalProfile;
+  if (limitedBox) limitedBox.classList.toggle('hidden', !!optical);
+  if (typeWrap) typeWrap.classList.toggle('hidden', !optical);
+  if (opticalBox) {
+    if (optical) {
+      opticalBox.classList.remove('hidden');
+      opticalBox.innerHTML = window.OpticalProfile.formHtml();
+      if (modalBox) modalBox.style.width = '720px';
+      if (scroll) scroll.style.maxHeight = '62vh';
+    } else {
+      opticalBox.classList.add('hidden');
+      opticalBox.innerHTML = '';
+      if (modalBox) modalBox.style.width = '480px';
+      if (scroll) scroll.style.maxHeight = '480px';
+    }
+  }
+  const recvEl = document.getElementById('cust-new-receivable');
+  if (recvEl) recvEl.value = '';
+  const taxEl = document.getElementById('cust-new-tax');
+  if (taxEl) taxEl.value = '';
+  const limitEl = document.getElementById('cust-new-limit');
+  if (limitEl) limitEl.value = '';
+  const policyEl = document.getElementById('cust-new-policy');
+  if (policyEl) policyEl.value = 'WARN';
   if (modalAddCustomer) modalAddCustomer.style.display = 'flex';
+  const idEl = document.getElementById('cust-new-id');
+  if (idEl) idEl.value = 'Auto-generated';
+  if (api.pos.getNextCustomerNumber) {
+    api.pos.getNextCustomerNumber().then((res) => {
+      if (idEl && res?.data?.customerNumber) idEl.value = res.data.customerNumber;
+    }).catch(() => {});
+  }
   setTimeout(() => nameEl?.focus(), 50);
 }
 
@@ -3182,6 +3284,7 @@ async function selectCustomer(c) {
   customerSearchInp.value = c.name;
   customerDropdown.style.display = 'none';
   custCreditInfoCard.style.display = 'none';
+  renderSelectedCustomerOptical(c);
   await refreshCustomerCreditInfo();
 }
 
@@ -3222,20 +3325,31 @@ document.getElementById('btn-add-customer-yes').addEventListener('click', async 
   const email = document.getElementById('cust-new-email').value.trim();
   const phone = document.getElementById('cust-new-phone').value.trim();
   const company = document.getElementById('cust-new-company').value.trim();
-  const type = document.getElementById('cust-new-type').value;
+  const type = document.getElementById('cust-new-type')?.value || 'Individual';
 
   if (!name) {
     alert('Customer name is required!');
     return;
   }
 
+  const receivableAmount = Number(document.getElementById('cust-new-receivable')?.value || 0) || 0;
   const payload = {
     name,
     email: email || undefined,
     phone: phone || undefined,
     company: company || undefined,
-    customerType: type
+    companyName: company || undefined,
+    customerType: type,
+    receivableAmount
   };
+  if (opticalEnabled() && window.OpticalProfile) {
+    const opticalRoot = document.getElementById('cust-new-optical');
+    if (opticalRoot) payload.opticalProfile = window.OpticalProfile.readForm(opticalRoot);
+  } else {
+    payload.taxId = document.getElementById('cust-new-tax')?.value.trim() || undefined;
+    payload.creditLimit = Number(document.getElementById('cust-new-limit')?.value || 0) || 0;
+    payload.creditPolicy = document.getElementById('cust-new-policy')?.value || 'WARN';
+  }
 
   const res = await api.pos.createCustomer(payload);
   if (res?.success && res.data) {
@@ -4039,6 +4153,7 @@ function clearCartState() {
   if (discInp) discInp.value = 0;
   if (customerSearchInp) customerSearchInp.value = '';
   if (custCreditInfoCard) custCreditInfoCard.style.display = 'none';
+  renderSelectedCustomerOptical(null);
   updateHeldBanner();
   renderCartList();
 }
@@ -4924,7 +5039,7 @@ function renderSalesTable(list) {
     ? `<table class="sales-register-table"><thead><tr>
         <th>Invoice</th><th>Date</th><th>Customer</th><th>Items</th>
         <th class="num">Qty</th><th class="num">Discount</th><th class="num">Tax</th>
-        <th class="num">Total</th><th class="num">Est. profit</th><th>Payment</th><th>Cashier</th>
+        <th class="num">Total</th><th class="num">Est. profit</th><th>Payment</th>
       </tr></thead><tbody>${pageRows
       .map((s) => {
         const profit = saleProfitOf(s);
@@ -4939,7 +5054,6 @@ function renderSalesTable(list) {
         <td class="num"><b>${saleFmt(saleTotalOf(s))}</b></td>
         <td class="num ${profit >= 0 ? 'pos' : 'neg'}">${saleFmt(profit)}</td>
         <td>${salePayLabel(s)}</td>
-        <td>${saleCashier(s)}</td>
       </tr>`;
       })
       .join('')}
@@ -4951,7 +5065,7 @@ function renderSalesTable(list) {
       <td class="num">${saleFmt(pageRows.reduce((n, s) => n + saleTaxOf(s), 0))}</td>
       <td class="num"><b>${saleFmt(pageRows.reduce((n, s) => n + saleTotalOf(s), 0))}</b></td>
       <td class="num"><b>${saleFmt(pageRows.reduce((n, s) => n + saleProfitOf(s), 0))}</b></td>
-      <td colspan="2"></td>
+      <td></td>
     </tr>
     <tr class="sales-foot-grand">
       <td colspan="4"><b>Grand total (${total})</b></td>
@@ -4960,7 +5074,7 @@ function renderSalesTable(list) {
       <td class="num">${saleFmt(list.reduce((n, s) => n + saleTaxOf(s), 0))}</td>
       <td class="num"><b>${saleFmt(list.reduce((n, s) => n + saleTotalOf(s), 0))}</b></td>
       <td class="num"><b>${saleFmt(list.reduce((n, s) => n + saleProfitOf(s), 0))}</b></td>
-      <td colspan="2"></td>
+      <td></td>
     </tr></tfoot></table>`
     : '<div class="sales-empty">No POS sales found for this filter.</div>';
 
@@ -5017,7 +5131,6 @@ function openSaleDetail(id) {
   const sub = document.getElementById('detail-invoice-sub');
   if (sub) sub.textContent = `${saleItemsSummary(sale)} · ${salePayLabel(sale)}`;
   document.getElementById('detail-date').textContent = saleDateFormat(sale);
-  document.getElementById('detail-cashier').textContent = saleCashier(sale);
   document.getElementById('detail-customer').textContent = sale.customerName || sale.customer?.name || 'Walk-in';
   const payEl = document.getElementById('detail-payment');
   if (payEl) payEl.textContent = salePayLabel(sale);
@@ -5125,16 +5238,9 @@ async function exportSalePdf() {
 }
 
 // ─── Sales report within a date range (for toolbar Print/PDF) ────────────────
-function salesReportRows(range = { from: salesFilter.from, to: salesFilter.to }) {
-  const rows = sales.filter((s) => {
-    const d = s.createdAt || s.created_at || s.date || s.orderDate;
-    if (!d) return false;
-    const dateStr = String(new Date(d).toISOString()).slice(0, 10);
-    if (range.from && dateStr < range.from) return false;
-    if (range.to && dateStr > range.to) return false;
-    return true;
-  }).sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
-  return rows;
+function salesReportRows() {
+  return sales.filter(saleMatchesFilter)
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 }
 
 function buildSalesReportHtml(rows, range) {
@@ -5195,16 +5301,20 @@ function openReportWindow(html, title) {
   return w;
 }
 
+function currentSalesReportRange() {
+  return { from: salesFilter.from || '', to: salesFilter.to || '' };
+}
+
 async function printSalesReport() {
-  if (!salesFilter.from || !salesFilter.to) {
-    showToast('Please select both From and To dates to print', 'error');
+  const rows = salesReportRows();
+  if (!rows.length) {
+    showToast('No sales to print', 'error');
     return;
   }
-  const range = { from: salesFilter.from, to: salesFilter.to };
-  const rows = salesReportRows(range);
   showToast(`Preparing report for ${rows.length} sale(s)...`, 'info');
   try {
-    openReportWindow(buildSalesReportHtml(rows, range), 'Sales Report');
+    const w = openReportWindow(buildSalesReportHtml(rows, currentSalesReportRange()), 'Sales Report');
+    if (w) setTimeout(() => { try { w.print(); } catch (e) { console.error(e); } }, 250);
   } catch (err) {
     console.error('[POS] print error', err);
     showToast('Could not open print window: ' + err.message, 'error');
@@ -5212,16 +5322,15 @@ async function printSalesReport() {
 }
 
 async function exportSalesReportPdf() {
-  if (!salesFilter.from || !salesFilter.to) {
-    showToast('Please select both From and To dates to export PDF', 'error');
+  const rows = salesReportRows();
+  if (!rows.length) {
+    showToast('No sales to export', 'error');
     return;
   }
-  const range = { from: salesFilter.from, to: salesFilter.to };
-  const rows = salesReportRows(range);
   showToast(`Preparing PDF for ${rows.length} sale(s)...`, 'info');
   try {
     // Electron routes the print dialog and lets the user "Save as PDF".
-    const w = openReportWindow(buildSalesReportHtml(rows, range), 'Sales Report');
+    const w = openReportWindow(buildSalesReportHtml(rows, currentSalesReportRange()), 'Sales Report');
     if (w) setTimeout(() => { try { w.print(); } catch (e) { console.error(e); } }, 250);
   } catch (err) {
     console.error('[POS] pdf error', err);
@@ -5230,7 +5339,6 @@ async function exportSalesReportPdf() {
 }
 
 async function loadSalesRegister() {
-  const userWrap = document.getElementById('sales-user-table');
   const listWrap = document.getElementById('sales-list-table');
   if (!listWrap) return;
   try {
@@ -5251,30 +5359,12 @@ async function loadSalesRegister() {
     const total = visible.reduce((sum, s) => sum + saleTotalOf(s), 0);
     const profit = visible.reduce((sum, s) => sum + saleProfitOf(s), 0);
     const credit = visible.filter(saleIsCredit).reduce((sum, s) => sum + saleTotalOf(s), 0);
-    const byUser = new Map();
-    visible.forEach((s) => {
-      const name = saleCashier(s);
-      const cur = byUser.get(name) || { name, count: 0, total: 0, credit: 0 };
-      cur.count += 1;
-      cur.total += saleTotalOf(s);
-      if (saleIsCredit(s)) cur.credit += saleTotalOf(s);
-      byUser.set(name, cur);
-    });
-    const users = [...byUser.values()].sort((a, b) => b.total - a.total);
 
     document.getElementById('sales-kpi-count').textContent = String(visible.length);
     document.getElementById('sales-kpi-total').textContent = saleFmt(total);
     const profitEl = document.getElementById('sales-kpi-profit');
     if (profitEl) profitEl.textContent = saleFmt(profit);
     document.getElementById('sales-kpi-credit').textContent = saleFmt(credit);
-    document.getElementById('sales-kpi-users').textContent = String(users.length);
-
-    userWrap.innerHTML = users.length
-      ? `<table><thead><tr><th>Cashier</th><th>Sales</th><th>Total</th><th>Credit</th></tr></thead><tbody>${users
-        .map((u) => `<tr><td>${u.name}</td><td>${u.count}</td><td>${saleFmt(u.total)}</td><td>${saleFmt(u.credit)}</td></tr>`)
-        .join('')
-      }</tbody></table>`
-      : '<div style="padding:20px;color:var(--muted);text-align:center;">No cashier sales yet.</div>';
 
     renderSalesTable(visible);
   } catch (err) {
@@ -5561,13 +5651,65 @@ function fillProductSuppliers(selectedId) {
   }).join('');
 }
 
+const PROD_PAGE_SIZE = 50;
+let prodListPage = 1;
+
+function filteredLocalProducts() {
+  const q = String(document.getElementById('prod-search')?.value || '').toLowerCase().trim();
+  return (localProducts || []).filter((p) => {
+    if (!q) return true;
+    const hay = [
+      p.name,
+      p.sku,
+      p.barcode,
+      p.barcodeNumber,
+      p.qrCode,
+      p.qr_code,
+      p.categoryName,
+      p.subcategoryName,
+    ]
+      .map((v) => String(v || '').toLowerCase())
+      .join(' ');
+    return hay.includes(q);
+  });
+}
+
+function renderProdPagination(total) {
+  const pager = document.getElementById('prod-pagination');
+  if (!pager) return;
+  const pages = Math.max(1, Math.ceil(total / PROD_PAGE_SIZE));
+  if (prodListPage > pages) prodListPage = pages;
+  if (prodListPage < 1) prodListPage = 1;
+  const start = total ? (prodListPage - 1) * PROD_PAGE_SIZE : 0;
+  const from = total ? start + 1 : 0;
+  const to = Math.min(start + PROD_PAGE_SIZE, total);
+  pager.innerHTML = `
+      <span>Showing ${from} to ${to} of ${total} items · 50 per page</span>
+      <div class="sales-pager-btns">
+        <button type="button" data-prod-page="prev" ${prodListPage <= 1 ? 'disabled' : ''}>Previous</button>
+        <span class="sales-page-label">Page ${prodListPage} / ${pages}</span>
+        <button type="button" data-prod-page="next" ${prodListPage >= pages ? 'disabled' : ''}>Next</button>
+      </div>`;
+  pager.querySelectorAll('[data-prod-page]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.prodPage === 'prev') prodListPage = Math.max(1, prodListPage - 1);
+      else prodListPage += 1;
+      renderLocalProducts();
+    });
+  });
+}
+
 function renderLocalProducts() {
   const wrap = document.getElementById('prod-table');
   if (!wrap) return;
-  const q = String(document.getElementById('prod-search')?.value || '').toLowerCase();
-  const rows = localProducts.filter((p) =>
-    `${p.name} ${p.sku} ${p.barcode} ${p.categoryName}`.toLowerCase().includes(q)
-  );
+  const countEl = document.getElementById('prod-total-count');
+  if (countEl) countEl.textContent = String((localProducts || []).length);
+  const filtered = filteredLocalProducts();
+  const pages = Math.max(1, Math.ceil(filtered.length / PROD_PAGE_SIZE) || 1);
+  if (prodListPage > pages) prodListPage = pages;
+  if (prodListPage < 1) prodListPage = 1;
+  const start = (prodListPage - 1) * PROD_PAGE_SIZE;
+  const rows = filtered.slice(start, start + PROD_PAGE_SIZE);
   wrap.innerHTML = rows.length ? `<table class="returns-table"><thead><tr><th>Name</th><th>SKU</th><th>Barcode</th><th>Category</th><th>Price</th><th>Stock</th><th style="width:100px;text-align:right;padding-right:24px;">Actions</th></tr></thead><tbody>${rows.map((p) => `<tr data-prod-row-id="${p.id}" style="cursor:pointer;">
       <td><b>${p.name}</b></td>
       <td>${p.sku || '—'}</td>
@@ -5577,7 +5719,8 @@ function renderLocalProducts() {
       <td>${Number(p.currentStock || 0)}</td>
       <td style="text-align:right;padding-right:20px;"><button type="button" class="icon-btn" data-edit-prod="${p.id}" title="Edit">✎</button> <button type="button" class="icon-btn del" data-del-prod="${p.id}" title="Delete">🗑</button></td>
     </tr>`).join('')
-    }</tbody></table>` : '<div style="padding:24px;text-align:center;color:var(--muted);">No products found</div>';
+    }</tbody></table>` : '<div style="padding:24px;text-align:center;color:var(--muted);">No items found</div>';
+  renderProdPagination(filtered.length);
 }
 
 async function loadLocalProducts() {
@@ -5631,6 +5774,7 @@ async function afterProductChange() {
   scanInp.addEventListener('input', () => {
     if (!scanInp.value.trim() && searchInp && searchInp.value) {
       searchInp.value = '';
+      prodListPage = 1;
       renderLocalProducts();
     }
   });
@@ -5900,6 +6044,8 @@ function resetProdForm() {
   if (customWrap) customWrap.innerHTML = '';
   applyCompanyTaxUi();
   syncRestaurantProductFormUi();
+  const opticalWrap = document.getElementById('pf-optical-wrap');
+  if (opticalWrap) opticalWrap.style.display = opticalEnabled() ? 'block' : 'none';
   showProdTab('basic');
   void refreshProductCodePreviews();
 }
@@ -5911,9 +6057,7 @@ function openProdForm(row) {
   const title = document.getElementById('prod-form-title');
   if (err) err.textContent = '';
   if (title) {
-    title.textContent = isRestaurantPos
-      ? (row ? 'Edit Item' : 'Add Item')
-      : (row ? 'Edit Product' : 'Add Product');
+    title.textContent = row ? 'Edit Item' : 'Add Item';
   }
   const parentId = firstVal(row, ['category', 'categoryId']);
   const subId = firstVal(row, ['subCategory', 'subcategoryId', 'subCategoryId']);
@@ -5937,6 +6081,8 @@ function openProdForm(row) {
   setPf('showInPos', row.showInPos !== false);
   setPf('description', row.description || '');
   setPf('tags', Array.isArray(row.tags) ? row.tags.join(', ') : (row.tags || ''));
+  const opticalTag = (Array.isArray(row.tags) ? row.tags : String(row.tags || '').split(',')).map((t) => String(t).trim()).find((t) => /^optical:/i.test(t));
+  setPf('opticalType', opticalTag ? opticalTag.split(':')[1] : '');
   setPf('isActive', row.isActive !== false);
   setPf('costPrice', firstVal(row, ['costPrice']));
   setPf('sellingPrice', firstVal(row, ['sellingPrice', 'price']));
@@ -6098,7 +6244,13 @@ function collectProductForm() {
       return true;
     })(),
     description: pfVal('description'),
-    tags: tags ? tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
+    tags: (() => {
+      const list = tags ? tags.split(',').map((t) => t.trim()).filter(Boolean) : [];
+      const opticalType = opticalEnabled() ? pfVal('opticalType') : '';
+      const cleaned = list.filter((t) => !/^optical:/i.test(t));
+      if (opticalType) cleaned.push(`optical:${opticalType}`);
+      return cleaned;
+    })(),
     isActive: pfBool('isActive'),
     costPrice: pfNum('costPrice'),
     sellingPrice: pfNum('sellingPrice'),
@@ -6237,7 +6389,10 @@ function collectProductForm() {
 }
 
 function initProductPanel() {
-  document.getElementById('prod-search')?.addEventListener('input', renderLocalProducts);
+  document.getElementById('prod-search')?.addEventListener('input', () => {
+    prodListPage = 1;
+    renderLocalProducts();
+  });
   document.getElementById('prod-add')?.addEventListener('click', () => openProdForm(null));
   document.getElementById('prod-form-cancel')?.addEventListener('click', closeProdForm);
   document.getElementById('prod-form-no')?.addEventListener('click', closeProdForm);
@@ -6406,7 +6561,7 @@ function initProductPanel() {
       openProdForm(localProducts.find((p) => p.id === editBtn.getAttribute('data-edit-prod')));
       return;
     }
-    if (delBtn && confirm('Delete this product?')) {
+    if (delBtn && confirm('Delete this item?')) {
       await api.catalog.deleteProduct(delBtn.getAttribute('data-del-prod'));
       await afterProductChange();
       return;
@@ -6423,7 +6578,7 @@ function initProductPanel() {
     const payload = collectProductForm();
     const err = document.getElementById('prod-form-error');
     if (!payload.name) {
-      if (err) err.textContent = 'Product name is required';
+      if (err) err.textContent = 'Item name is required';
       showProdTab('basic');
       return;
     }
@@ -6502,7 +6657,13 @@ function initProductPanel() {
 
 initProductPanel();
 
-document.getElementById('logout')?.addEventListener('click', () => api?.auth?.logout());
+document.getElementById('logout')?.addEventListener('click', () => {
+  if (typeof window.btConfirmSignOut === 'function') {
+    void window.btConfirmSignOut();
+    return;
+  }
+  api?.auth?.logout();
+});
 // ─── Sales register: search + date range + print/pdf ───────────────────────
 const srSearch = document.getElementById('sales-search');
 const srFrom = document.getElementById('sales-date-from');
@@ -6528,7 +6689,7 @@ document.getElementById('sales-page-size')?.addEventListener('change', (e) => {
   loadSalesRegister();
 });
 document.getElementById('btn-sales-print')?.addEventListener('click', () => printSalesReport());
-document.getElementById('btn-sales-pdf')?.addEventListener('click', () => exportSalesRegisterCsv());
+document.getElementById('btn-sales-pdf')?.addEventListener('click', () => exportSalesReportPdf());
 
 function exportSalesRegisterCsv() {
   const rows = sales.filter(saleMatchesFilter);
@@ -6833,6 +6994,10 @@ function initStockPanel() {
         showStockFormAlert('Please select a supplier for Purchase from Supplier', 'error');
         return;
       }
+      if (reason === 'opening_stock' && stockSelectedProduct.openingStockPosted) {
+        showStockFormAlert('Opening stock already posted for this product. Use Stock Adjustment / Add.', 'error');
+        return;
+      }
 
       const reference = refInp.value.trim();
       const notes = notesInp.value.trim();
@@ -6860,7 +7025,7 @@ function initStockPanel() {
       }
 
       const payload = {
-        productId: stockSelectedProduct.id,
+        productId: stockSelectedProduct.id || stockSelectedProduct._id,
         quantity: format === 'box' ? quantity : (parseFloat(bulkQtyInp.value) || quantity),
         unitCost: cost,
         stockType: format,
@@ -6882,8 +7047,8 @@ function initStockPanel() {
 
       const res = await api.pos.addStockIn(payload);
       if (res && res.success) {
-        showToast('Inventory stock received successfully', 'success');
-        showStockFormAlert('Stock received and updated successfully!', 'success');
+        showToast('Stock saved locally. Push to Cloud to sync.', 'success');
+        showStockFormAlert('Stock updated on this device. Push to Cloud when you want it on the server.', 'success');
 
         // Keep product expiry/batch in local catalog so Sell + Expiry pages pick the date
         if (expiryDate || batchNumber) {
@@ -7003,6 +7168,14 @@ function onStockProductSelected(prod) {
   if (expiryInp) {
     const raw = prod.expiryDate ? String(prod.expiryDate).slice(0, 10) : '';
     expiryInp.value = showExpiry ? raw : '';
+  }
+
+  const reasonSelect = document.getElementById('stock-reason-select');
+  const openingOpt = reasonSelect?.querySelector('option[value="opening_stock"]');
+  const openingPosted = prod.openingStockPosted === true;
+  if (openingOpt) openingOpt.disabled = openingPosted;
+  if (reasonSelect && openingPosted && reasonSelect.value === 'opening_stock') {
+    reasonSelect.value = 'physical_adjustment_in';
   }
 
   recalculateStockFormTotal();
@@ -7168,6 +7341,7 @@ function renderStockMovementsHistory() {
       : `<span class="badge-type out">Stock Out</span>`;
 
     const qtyStr = `${m.quantity} ${m.unit || 'Pcs'}`;
+    const qtySign = m.type === 'stock_out' ? '-' : '+';
     const afterStr = m.newStock != null ? `${m.newStock} ${m.unit || 'Pcs'}` : '—';
     const supplierStr = m.supplierName || '—';
     const formatStr = m.stockType === 'box' ? 'Boxed' : 'Bulk';
@@ -7178,7 +7352,7 @@ function renderStockMovementsHistory() {
         <td><strong>${m.productName}</strong></td>
         <td>${m.reason || 'Stock Adjust'}</td>
         <td>${formatStr}</td>
-        <td>${typeBadge} <strong>+${qtyStr}</strong></td>
+        <td>${typeBadge} <strong>${qtySign}${qtyStr}</strong></td>
         <td>${afterStr}</td>
         <td>${costStr}</td>
         <td><strong>${totalStr}</strong></td>

@@ -1018,6 +1018,28 @@
         padding: 24px;
         box-sizing: border-box;
       }
+      #tab-products.view-panel.active,
+      #tab-sales.view-panel.active {
+        overflow: hidden;
+      }
+      #prod-panel-content {
+        height: 100%;
+      }
+      #prod-list-view {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        flex: 1;
+        height: 100%;
+      }
+      #prod-table {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+      }
+      #prod-pagination {
+        flex-shrink: 0;
+      }
       .panel-header {
         display: flex;
         justify-content: space-between;
@@ -1031,6 +1053,18 @@
         font-size: 20px;
         font-weight: 800;
         color: var(--text);
+      }
+      .prod-total-count {
+        display: inline-flex;
+        align-items: center;
+        margin-left: 8px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: var(--brand);
+        font-size: 13px;
+        font-weight: 800;
+        vertical-align: middle;
       }
       .settings-stack {
         display: grid;
@@ -2457,7 +2491,7 @@
             <span>Categories</span>
           </button>
           <button class="tab-btn" data-tab="products">
-            <span>Products</span>
+            <span>Items</span>
           </button>
           <button class="tab-btn" data-tab="stock">
             <span>Stock In</span>
@@ -2535,6 +2569,7 @@
                       <div>Credit available: <b id="cc-avail">—</b></div>
                     </div>
                   </div>
+                  <div class="cust-optical-panel hidden" id="cust-optical-card"></div>
                 </div>
 
                 <!-- Custom line addition -->
@@ -2837,7 +2872,7 @@
                 </div>
                 <div class="mod-head-actions">
                   <button class="btn-nav-action ghost" id="btn-sales-print" type="button">🖨 Print</button>
-                  <button class="btn-nav-action ghost" id="btn-sales-pdf" type="button">Export CSV</button>
+                  <button class="btn-nav-action ghost" id="btn-sales-pdf" type="button">PDF</button>
                   <button class="btn-nav-action danger" id="btn-sales-delete-all" type="button">Delete all</button>
                 </div>
               </div>
@@ -2846,7 +2881,6 @@
                 <div class="kpi"><span>Gross sales</span><b id="sales-kpi-total">PKR 0.00</b></div>
                 <div class="kpi"><span>Est. profit</span><b id="sales-kpi-profit">PKR 0.00</b></div>
                 <div class="kpi"><span>Credit sales</span><b id="sales-kpi-credit">PKR 0.00</b></div>
-                <div class="kpi"><span>Cashiers</span><b id="sales-kpi-users">0</b></div>
               </div>
               <div class="data-panel sales-register-panel">
                  <div class="sales-toolbar">
@@ -2864,10 +2898,6 @@
                  <div id="sales-list-table" class="sales-table-wrap"></div>
                  <div id="sales-pagination" class="sales-pagination"></div>
                </div>
-               <div class="data-panel">
-                <h3>By cashier</h3>
-                <div id="sales-user-table"></div>
-              </div>
 
                <!-- ─── SALE DETAIL MODAL ────────────────────────────── -->
                <div id="sale-detail-modal" class="sale-detail-overlay" style="display:none;">
@@ -2882,7 +2912,6 @@
                    <div class="sale-detail-meta">
                      <div><span>Invoice</span><b id="detail-invoice">—</b></div>
                      <div><span>Date</span><b id="detail-date">—</b></div>
-                     <div><span>Cashier</span><b id="detail-cashier">—</b></div>
                      <div><span>Customer</span><b id="detail-customer">—</b></div>
                      <div><span>Payment</span><b id="detail-payment">—</b></div>
                      <div><span>Total</span><b id="detail-total">PKR 0.00</b></div>
@@ -2916,21 +2945,22 @@
             </div>
           </div>
 
-          <!-- ─── PRODUCTS ─────────────────────────────────────── -->
+          <!-- ─── ITEMS ────────────────────────────────────────── -->
           <div class="view-panel" id="tab-products">
             <div class="panel-content" id="prod-panel-content" style="display:flex;flex-direction:column;min-height:0;flex:1;position:relative;">
               <div id="prod-list-view">
                 <div class="panel-header">
-                  <h2>Products</h2>
+                  <h2>Items <span id="prod-total-count" class="prod-total-count">0</span></h2>
                 </div>
                 <div class="cat-toolbar" style="display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 14px;">
                   <div style="display:flex;gap:8px;align-items:center;flex:1;">
                     <input id="prod-search" type="text" placeholder="Search name, SKU, barcode..." style="height: 36px; border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; min-width: 200px; flex:1; background: #fff;" />
                     <input id="prod-barcode-scan" type="text" data-pos-scan="1" autocomplete="off" placeholder="🔍 Scan barcode..." style="height: 36px; border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; width: 180px; background: #fff; font-size:13px;" />
                   </div>
-                  <button class="btn-add-custom" id="prod-add" type="button" style="height: 36px; border: 0; background: var(--brand); color: #fff; border-radius: 8px; padding: 0 14px; font-weight: 700; display: flex; align-items: center; gap: 6px;">+ Add Product</button>
+                  <button class="btn-add-custom" id="prod-add" type="button" style="height: 36px; border: 0; background: var(--brand); color: #fff; border-radius: 8px; padding: 0 14px; font-weight: 700; display: flex; align-items: center; gap: 6px;">+ Add Item</button>
                 </div>
                 <div id="prod-table"></div>
+                <div id="prod-pagination" class="sales-pagination"></div>
               </div>
             </div>
           </div>
@@ -3540,14 +3570,48 @@
                 <div class="acc-card">
                   <div class="acc-card-head">
                     <h3>Accounts Receivable</h3>
-                    <span class="settings-muted">Customer balances &amp; ledgers</span>
+                    <span class="settings-muted">Adjust balance due, receive payment, or open the ledger</span>
                   </div>
-                  <div id="acc-customer-list"></div>
+                  <div class="cust-toolbar" style="margin-bottom:10px;">
+                    <input type="search" class="inp-search" id="acc-customer-search" placeholder="Search customer name, phone, or client ID…" autocomplete="off" />
+                  </div>
+                    <div id="acc-customer-list"></div>
                   <div id="acc-customer-ledger-wrap" class="hidden" style="margin-top:16px;">
                     <div class="acc-card-head"><h3 id="acc-customer-ledger-title">Customer ledger</h3>
-                      <button type="button" class="btn-nav-action ghost sm" id="acc-customer-ledger-back">Back to list</button>
+                      <div>
+                        <button type="button" class="btn-nav-action ghost sm" id="acc-customer-adjust">Adjust amount</button>
+                        <button type="button" class="btn-nav-action ghost sm" id="acc-customer-pay">Receive payment</button>
+                        <button type="button" class="btn-nav-action ghost sm" id="acc-customer-ledger-back">Back to list</button>
+                      </div>
                     </div>
                     <div id="acc-customer-ledger"></div>
+                  </div>
+                  <div id="acc-adjust-modal" class="modal-overlay hidden" style="display:none;">
+                    <div class="modal-box" style="width:420px;">
+                      <div class="modal-box-header">
+                        <h3 id="acc-adjust-title">Adjust balance due</h3>
+                        <button type="button" class="modal-close-btn" id="acc-adjust-close">✕</button>
+                      </div>
+                      <p class="settings-muted" id="acc-adjust-hint"></p>
+                      <label id="acc-adjust-amount-label" style="display:block;margin:10px 0 4px;font-size:12px;">New balance due</label>
+                      <input id="acc-adjust-amount" type="number" min="0" step="0.01" class="mod-select" style="width:100%;" />
+                      <label id="acc-adjust-method-wrap" class="hidden" style="display:none;margin-top:10px;font-size:12px;">Method
+                        <select id="acc-adjust-method" class="mod-select" style="width:100%;margin-top:4px;">
+                          <option>Cash</option>
+                          <option>Card</option>
+                          <option>Bank Transfer</option>
+                          <option>Mobile Wallet</option>
+                          <option>Cheque</option>
+                        </select>
+                      </label>
+                      <label id="acc-adjust-note-label" style="display:block;margin:10px 0 4px;font-size:12px;">Reason *</label>
+                      <input id="acc-adjust-note" type="text" class="mod-select" style="width:100%;" placeholder="e.g. Opening correction" />
+                      <p id="acc-adjust-error" class="settings-muted" style="color:#b91c1c;"></p>
+                      <div style="display:flex;gap:8px;margin-top:14px;">
+                        <button type="button" class="btn-nav-action ghost" id="acc-adjust-cancel" style="flex:1;justify-content:center;">Cancel</button>
+                        <button type="button" class="btn-nav-action" id="acc-adjust-save" style="flex:1;justify-content:center;">Save amount</button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3682,7 +3746,7 @@
               <!-- Left Side: Receiving Form -->
               <form class="stock-form-card" id="stock-movement-form" onsubmit="return false;">
                 <h2 style="margin:0 0 4px 0; font-size:18px; font-weight:800; color:var(--brand);">Inventory Stock In</h2>
-                <p style="margin:0; font-size:12px; color:var(--muted);">Add inventory and cost value to your local products.</p>
+                <p style="margin:0; font-size:12px; color:var(--muted);">Add inventory locally. Push to Cloud syncs it later.</p>
                 
                 <div id="stock-form-alert" class="stock-alert"></div>
 
@@ -3762,9 +3826,9 @@
                 <div class="form-group">
                   <label for="stock-reason-select">Stock Source / Reason</label>
                   <select id="stock-reason-select">
-                    <option value="opening_stock">Opening Stock</option>
+                    <option value="physical_adjustment_in" selected>Stock Adjustment / Add</option>
                     <option value="supplier_credit">Purchase from Supplier (Pay Later)</option>
-                    <option value="physical_adjustment_in">Stock Adjustment / Add</option>
+                    <option value="opening_stock">Opening Stock</option>
                     <option value="owner_contribution">Owner Contribution</option>
                     <option value="free_sample">Free / Sample / Gift</option>
                   </select>
@@ -3987,24 +4051,50 @@
           <h3>Create Customer</h3>
           <button class="modal-close-btn" id="btn-add-customer-cancel">✕</button>
         </div>
-        <div style="max-height:360px;overflow-y:auto;padding-right:4px;">
+        <div id="cust-new-scroll" style="max-height:360px;overflow-y:auto;padding-right:4px;">
           <div style="margin-bottom:12px;">
-            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Customer Name *</label>
-            <input type="text" id="cust-new-name" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
+            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Client ID</label>
+            <input type="text" id="cust-new-id" readonly value="Auto-generated" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;background:#f3f4f6;" />
           </div>
           <div style="margin-bottom:12px;">
-            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Email</label>
-            <input type="email" id="cust-new-email" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
+            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Receivable Amount</label>
+            <input type="number" id="cust-new-receivable" min="0" step="0.01" placeholder="0.00" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
+          </div>
+          <div style="margin-bottom:12px;">
+            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Full name *</label>
+            <input type="text" id="cust-new-name" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
           </div>
           <div style="margin-bottom:12px;">
             <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Phone</label>
             <input type="tel" id="cust-new-phone" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
           </div>
           <div style="margin-bottom:12px;">
-            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Company Name</label>
-            <input type="text" id="cust-new-company" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
+            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Email</label>
+            <input type="email" id="cust-new-email" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
           </div>
           <div style="margin-bottom:12px;">
+            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Company</label>
+            <input type="text" id="cust-new-company" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
+          </div>
+          <div id="cust-new-limited">
+            <div style="margin-bottom:12px;">
+              <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Tax ID / NTN</label>
+              <input type="text" id="cust-new-tax" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
+            </div>
+            <div style="margin-bottom:12px;">
+              <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Credit limit (on account)</label>
+              <input type="number" id="cust-new-limit" min="0" step="0.01" placeholder="0 = no limit" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;" />
+            </div>
+            <div style="margin-bottom:12px;">
+              <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">When over the limit</label>
+              <select id="cust-new-policy" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;">
+                <option value="WARN">Warn cashier</option>
+                <option value="BLOCK">Block the sale</option>
+                <option value="ALLOW">Allow</option>
+              </select>
+            </div>
+          </div>
+          <div id="cust-new-type-wrap" class="hidden" style="margin-bottom:12px;">
             <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Customer Type</label>
             <select id="cust-new-type" style="width:100%;height:32px;border:1px solid var(--line);border-radius:6px;">
               <option value="Individual">Individual</option>
@@ -4013,6 +4103,7 @@
               <option value="Distributor">Distributor</option>
             </select>
           </div>
+          <div id="cust-new-optical" class="hidden"></div>
         </div>
         <div style="display:flex;gap:12px;margin-top:16px;">
           <button class="btn-nav-action ghost" style="flex:1;justify-content:center;" id="btn-add-customer-no">Cancel</button>
@@ -4111,7 +4202,7 @@
       <div class="modal-box prod-modal">
         <form id="prod-form" style="display:flex;flex-direction:column;flex:1;min-height:0;height:100%;">
           <div class="modal-box-header prod-form-head">
-            <h3 id="prod-form-title">Add Product</h3>
+            <h3 id="prod-form-title">Add Item</h3>
             <button type="button" class="btn-nav-action ghost" id="prod-form-cancel">← Back to list</button>
           </div>
           <div class="prod-tabs" id="prod-tabs">
@@ -4130,7 +4221,7 @@
             <div id="prod-form-error" style="color:#b91c1c;font-size:12px;margin-bottom:8px;"></div>
 
             <div class="prod-pane active" data-pane="basic">
-              <div><label class="pf-label">Product Name *</label><input class="pf-input" id="pf-name" required placeholder="e.g., Cotton - Grade A" /></div>
+              <div><label class="pf-label">Item Name *</label><input class="pf-input" id="pf-name" required placeholder="e.g., Cotton - Grade A" /></div>
               <div><label class="pf-label">SKU</label><input class="pf-input" id="pf-sku" placeholder="Auto on save" /><div class="pf-hint">Leave blank to auto-generate locally</div></div>
               <div class="pf-span" style="border:1px solid var(--line);border-radius:12px;padding:12px;background:#f8fafc;">
                 <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;">
@@ -4149,7 +4240,7 @@
               <div class="pf-span" style="border:1px solid var(--line);border-radius:12px;padding:12px;background:#f8fafc;">
                 <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;">
                   <div>
-                    <label class="pf-label">Product QR</label>
+                    <label class="pf-label">Item QR</label>
                     <div class="pf-hint">Scan an existing QR, or auto-generate from SKU. Used on sales.</div>
                   </div>
                   <div style="display:flex;gap:8px;">
@@ -4160,7 +4251,20 @@
                 <input class="pf-input" id="pf-qrCode" autocomplete="off" placeholder="Scan or auto-generate a QR number" style="margin-top:8px;" />
                 <div id="pf-qr-preview" style="margin-top:12px;padding:12px;border:1px dashed #cbd5e1;border-radius:10px;background:#fff;min-height:140px;display:flex;align-items:center;justify-content:center;"></div>
               </div>
-              <div><label class="pf-label">Product Type</label><select class="pf-select" id="pf-productType"><option value="Physical">Physical</option><option value="Service">Service</option><option value="Digital">Digital</option><option value="Raw Material">Raw Material</option></select></div>
+              <div><label class="pf-label">Item Type</label><select class="pf-select" id="pf-productType"><option value="Physical">Physical</option><option value="Service">Service</option><option value="Digital">Digital</option><option value="Raw Material">Raw Material</option></select></div>
+              <div id="pf-optical-wrap" style="display:none;">
+                <label class="pf-label">Optical item type</label>
+                <select class="pf-select" id="pf-opticalType">
+                  <option value="">Select</option>
+                  <option value="FRAME">Frame</option>
+                  <option value="LENS">Spectacle lens</option>
+                  <option value="CONTACT_LENS">Contact lens</option>
+                  <option value="SOLUTION">Solution / care</option>
+                  <option value="ACCESSORY">Accessory</option>
+                  <option value="SERVICE">Eye test / service</option>
+                </select>
+                <div class="pf-hint">Used on optical POS for frames, lenses and contact lenses.</div>
+              </div>
               <div id="pf-item-type-wrap" style="display:none;">
                 <label class="pf-label">Item Type (Restaurant)</label>
                 <select class="pf-select" id="pf-itemType">
@@ -4336,7 +4440,7 @@
 
             <div class="prod-pane" data-pane="media">
               <div class="pf-span">
-                <label class="pf-label">Product Images</label>
+                <label class="pf-label">Item Images</label>
                 <div class="pf-hint">Up to 5. First image is main. URL or local file — saved on this PC.</div>
                 <div class="pf-imgs" id="pf-image-preview"></div>
                 <div style="display:flex;gap:8px;margin-top:8px;">
@@ -4365,7 +4469,7 @@
           </div>
           <div class="prod-form-actions">
             <button type="button" class="btn-nav-action ghost" id="prod-form-no">Cancel</button>
-            <button type="submit" class="btn-nav-action accent" id="prod-form-save">Save Product</button>
+            <button type="submit" class="btn-nav-action accent" id="prod-form-save">Save Item</button>
           </div>
         </form>
       </div>
@@ -4395,10 +4499,12 @@
       </div>
     </div>
     <script src="./session-guard.js"></script>
+    <script src="./sign-out.js"></script>
     <script src="./location.js"></script>
     <script src="./scan-code.js"></script>
     <script src="./pos-receipt.js"></script>
     <script src="./product-codes.js"></script>
+    <script src="./optical-profile.js"></script>
     <script src="./sell.js"></script>
     <script src="./pos-customers.js"></script>
     <script src="./pos-suppliers.js"></script>

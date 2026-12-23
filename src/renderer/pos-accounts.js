@@ -8,6 +8,8 @@
 
   let currentSection = 'dashboard';
   let partyCache = { customers: [], suppliers: [] };
+  let selectedReceivable = null;
+  let adjustMode = 'adjust';
 
   const money = (n) => {
     const v = Number(n) || 0;
@@ -305,38 +307,46 @@
     if (wrap) wrap.classList.add('hidden');
     if (list) list.classList.remove('hidden');
     await loadParties();
+    const q = String(document.getElementById('acc-customer-search')?.value || '').trim().toLowerCase();
     const rows = partyCache.customers
-      .filter((c) => Number(c.balances?.accountBalance) > 0.009 || Number(c.balances?.storeCredit) > 0.009)
-      .sort((a, b) => (b.balances?.accountBalance || 0) - (a.balances?.accountBalance || 0));
+      .filter((c) => {
+        if (!q) return true;
+        return [c.name, c.phone, c.email, c.customerNumber].some((v) => String(v || '').toLowerCase().includes(q));
+      })
+      .sort((a, b) => (b.balances?.accountBalance || 0) - (a.balances?.accountBalance || 0) || String(a.name || '').localeCompare(String(b.name || '')));
     if (!list) return;
+    if (!partyCache.customers.length) {
+      list.innerHTML = '<p class="settings-muted">No customers yet. Create a customer first, then adjust the balance due here.</p>';
+      return;
+    }
     if (!rows.length) {
-      list.innerHTML = '<p class="settings-muted">No outstanding customer balances. Credit sales and payments appear here automatically.</p>';
+      list.innerHTML = '<p class="settings-muted">No customers match this search.</p>';
       return;
     }
     list.innerHTML = tableHtml(
       [
-        { label: 'Customer', value: (c) => `<b>${esc(c.name)}</b><small>${esc(c.phone || '')}</small>` },
-        { label: 'Balance due', value: (c) => `<span class="acc-bal-neg">${money(c.balances?.accountBalance)}</span>`, align: 'right' },
+        { label: 'Customer', value: (c) => `<b>${esc(c.name)}</b><small>${esc(c.customerNumber || c.phone || '')}</small>` },
+        { label: 'Balance due', value: (c) => `<span class="${Number(c.balances?.accountBalance) > 0.009 ? 'acc-bal-neg' : ''}">${money(c.balances?.accountBalance)}</span>`, align: 'right' },
         { label: 'Store credit', value: (c) => money(c.balances?.storeCredit), align: 'right' },
-        { label: '', value: () => '<button type="button" class="btn-nav-action ghost sm acc-open-cust-ledger">Ledger</button>' },
+        { label: 'Actions', value: (c) => `<div class="acc-row-actions"><button type="button" class="btn-nav-action ghost sm acc-adjust-cust">Adjust</button><button type="button" class="btn-nav-action ghost sm acc-pay-cust" ${Number(c.balances?.accountBalance) > 0.009 ? '' : 'disabled'}>Payment</button><button type="button" class="btn-nav-action ghost sm acc-open-cust-ledger">Ledger</button></div>` },
       ],
-      rows.map((c) => ({ ...c, _attrs: `data-cust-id="${esc(c.id)}" data-cust-name="${esc(c.name)}"` }))
+      rows.map((c) => ({ ...c, _attrs: `data-cust-id="${esc(c.id)}" data-cust-name="${esc(c.name)}" data-cust-due="${esc(c.balances?.accountBalance || 0)}"` }))
     );
-    list.querySelectorAll('.acc-open-cust-ledger').forEach((btn) => {
-      btn.addEventListener('click', async (e) => {
-        const tr = e.target.closest('tr');
-        const id = tr?.getAttribute('data-cust-id');
-        const name = tr?.getAttribute('data-cust-name') || 'Customer';
-        if (!id) return;
-        const res = await api.pos.accountsLedger({ ...range(), kind: 'customer', partyId: id });
-        list.classList.add('hidden');
-        wrap?.classList.remove('hidden');
-        const title = document.getElementById('acc-customer-ledger-title');
-        if (title) title.textContent = `Ledger · ${name}`;
-        const body = document.getElementById('acc-customer-ledger');
-        if (body) {
-          const d = res?.data || {};
-          body.innerHTML = `
+    const openLedger = async (id, name) => {
+      selectedReceivable = { id, name, due: Number(partyCache.customers.find((c) => c.id === id)?.balances?.accountBalance) || 0 };
+      const payBtn = document.getElementById('acc-customer-pay');
+      if (payBtn) payBtn.disabled = !(selectedReceivable.due > 0.009);
+      const res = await api.pos.accountsLedger({ ...range(), kind: 'customer', partyId: id });
+      list.classList.add('hidden');
+      wrap?.classList.remove('hidden');
+      const title = document.getElementById('acc-customer-ledger-title');
+      if (title) title.textContent = `Ledger · ${name}`;
+      const body = document.getElementById('acc-customer-ledger');
+      if (body) {
+        const d = res?.data || {};
+        selectedReceivable.due = Number(d.closing ?? d.balances?.accountBalance ?? selectedReceivable.due) || 0;
+        if (payBtn) payBtn.disabled = !(selectedReceivable.due > 0.009);
+        body.innerHTML = `
             <div class="mod-kpis">
               <div class="kpi"><span>Balance due</span><b>${money(d.closing)}</b></div>
               <div class="kpi"><span>Store credit</span><b>${money(d.balances?.storeCredit)}</b></div>
@@ -352,9 +362,129 @@
               ],
               d.rows || []
             )}`;
-        }
+      }
+    };
+    list.querySelectorAll('.acc-open-cust-ledger').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        const tr = e.target.closest('tr');
+        const id = tr?.getAttribute('data-cust-id');
+        const name = tr?.getAttribute('data-cust-name') || 'Customer';
+        if (!id) return;
+        await openLedger(id, name);
       });
     });
+    list.querySelectorAll('.acc-adjust-cust').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const tr = e.target.closest('tr');
+        openAdjustModal({
+          id: tr?.getAttribute('data-cust-id'),
+          name: tr?.getAttribute('data-cust-name') || 'Customer',
+          due: Number(tr?.getAttribute('data-cust-due')) || 0,
+        }, 'adjust');
+      });
+    });
+    list.querySelectorAll('.acc-pay-cust').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const tr = e.target.closest('tr');
+        openAdjustModal({
+          id: tr?.getAttribute('data-cust-id'),
+          name: tr?.getAttribute('data-cust-name') || 'Customer',
+          due: Number(tr?.getAttribute('data-cust-due')) || 0,
+        }, 'pay');
+      });
+    });
+  }
+
+  function closeAdjustModal() {
+    const modal = document.getElementById('acc-adjust-modal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.style.display = 'none';
+  }
+
+  function openAdjustModal(customer, mode) {
+    if (!customer?.id) return;
+    selectedReceivable = customer;
+    adjustMode = mode === 'pay' ? 'pay' : 'adjust';
+    const modal = document.getElementById('acc-adjust-modal');
+    const title = document.getElementById('acc-adjust-title');
+    const hint = document.getElementById('acc-adjust-hint');
+    const amount = document.getElementById('acc-adjust-amount');
+    const note = document.getElementById('acc-adjust-note');
+    const error = document.getElementById('acc-adjust-error');
+    const amountLabel = document.getElementById('acc-adjust-amount-label');
+    const noteLabel = document.getElementById('acc-adjust-note-label');
+    const methodWrap = document.getElementById('acc-adjust-method-wrap');
+    const method = document.getElementById('acc-adjust-method');
+    if (title) title.textContent = adjustMode === 'pay' ? 'Receive payment' : 'Adjust balance due';
+    if (hint) hint.textContent = `${customer.name} currently owes ${money(customer.due)}.`;
+    if (amountLabel) amountLabel.textContent = adjustMode === 'pay' ? 'Amount received' : 'New balance due';
+    if (noteLabel) noteLabel.textContent = adjustMode === 'pay' ? 'Note' : 'Reason *';
+    if (methodWrap) {
+      methodWrap.classList.toggle('hidden', adjustMode !== 'pay');
+      methodWrap.style.display = adjustMode === 'pay' ? '' : 'none';
+    }
+    if (method) method.value = 'Cash';
+    if (amount) amount.value = Number(customer.due || 0).toFixed(2);
+    if (note) note.value = '';
+    if (note) note.placeholder = adjustMode === 'pay' ? 'Optional' : 'e.g. Opening correction';
+    if (error) error.textContent = '';
+    if (modal) {
+      modal.classList.remove('hidden');
+      modal.style.display = 'flex';
+    }
+  }
+
+  async function saveAdjustModal() {
+    const error = document.getElementById('acc-adjust-error');
+    const amount = Number(document.getElementById('acc-adjust-amount')?.value);
+    const note = String(document.getElementById('acc-adjust-note')?.value || '').trim();
+    if (!selectedReceivable?.id) return;
+    if (!Number.isFinite(amount) || amount < 0) {
+      if (error) error.textContent = 'Enter a valid amount.';
+      return;
+    }
+    let res;
+    if (adjustMode === 'pay') {
+      if (!(amount > 0)) {
+        if (error) error.textContent = 'Enter the amount received.';
+        return;
+      }
+      res = await api.customers.postEntry({
+        customerId: selectedReceivable.id,
+        action: 'PAYMENT',
+        amount,
+        method: document.getElementById('acc-adjust-method')?.value || 'Cash',
+        note: note || 'Payment received from Accounts',
+      });
+    } else {
+      if (!note) {
+        if (error) error.textContent = 'A reason is required for adjustments.';
+        return;
+      }
+      res = await api.customers.postEntry({
+        customerId: selectedReceivable.id,
+        action: 'ACCOUNT_SET',
+        amount,
+        note,
+      });
+    }
+    if (!res?.success) {
+      if (error) error.textContent = res?.message || 'Could not save.';
+      return;
+    }
+    toast(adjustMode === 'pay' ? 'Payment recorded' : 'Balance due updated');
+    closeAdjustModal();
+    const wrap = document.getElementById('acc-customer-ledger-wrap');
+    const showingLedger = wrap && !wrap.classList.contains('hidden');
+    const reopenId = selectedReceivable?.id;
+    const reopenName = selectedReceivable?.name;
+    await refreshCustomers();
+    if (showingLedger && reopenId) {
+      const rowBtn = document.querySelector(`#acc-customer-list tr[data-cust-id="${reopenId}"] .acc-open-cust-ledger`);
+      if (rowBtn) rowBtn.click();
+      else selectedReceivable = { id: reopenId, name: reopenName, due: Number(res.data?.accountBalance) || 0 };
+    }
   }
 
   async function refreshSuppliers() {
@@ -547,6 +677,18 @@
     document.getElementById('acc-ledger-load')?.addEventListener('click', () => void refreshLedger());
     document.getElementById('acc-report-type')?.addEventListener('change', () => void refreshReport());
     document.getElementById('acc-customer-ledger-back')?.addEventListener('click', () => void refreshCustomers());
+    document.getElementById('acc-customer-adjust')?.addEventListener('click', () => {
+      if (selectedReceivable) openAdjustModal(selectedReceivable, 'adjust');
+    });
+    document.getElementById('acc-customer-pay')?.addEventListener('click', () => {
+      if (selectedReceivable) openAdjustModal(selectedReceivable, 'pay');
+    });
+    document.getElementById('acc-adjust-close')?.addEventListener('click', closeAdjustModal);
+    document.getElementById('acc-adjust-cancel')?.addEventListener('click', closeAdjustModal);
+    document.getElementById('acc-adjust-save')?.addEventListener('click', () => void saveAdjustModal());
+    document.getElementById('acc-customer-search')?.addEventListener('input', () => {
+      if (currentSection === 'customers') void refreshCustomers();
+    });
 
     const cashForm = document.getElementById('acc-cash-form');
     if (cashForm && !cashForm.dataset.bound) {

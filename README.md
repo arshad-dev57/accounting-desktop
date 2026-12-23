@@ -37,7 +37,7 @@ Flow: **Login → POS** (direct password login, no OTP).
 
 ```env
 ELECTRON_APP_URL=http://127.0.0.1:3000
-ELECTRON_API_URL=https://bisonstechserpbackend-production.up.railway.app
+ELECTRON_API_URL=https://accountbackend-production-eaf5.up.railway.app
 ```
 
 ## Build

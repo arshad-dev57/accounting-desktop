@@ -285,6 +285,8 @@ async function open(userDataPath, options = {}) {
   addColumnIfMissing('suppliers', 'sync_id', 'TEXT');
   addColumnIfMissing('suppliers', 'sync_status', 'TEXT');
   addColumnIfMissing('suppliers', 'last_synced_at', 'TEXT');
+  addColumnIfMissing('stock_movements', 'source_reason', 'TEXT');
+  addColumnIfMissing('stock_movements', 'payload', 'TEXT');
   // Ensure existing rows are treated as synced (they originate from the cloud).
   run(`UPDATE categories SET sync_status = 'SYNCED' WHERE sync_status IS NULL`);
   run(`UPDATE subcategories SET sync_status = 'SYNCED' WHERE sync_status IS NULL`);
@@ -938,7 +940,9 @@ function ensureCustomerOpening(customerId) {
   const row = getCustomerById(customerId);
   const payload = parseJson(row?.payload, {}) || {};
   const points = Number(payload.loyaltyPoints ?? payload.loyalty_points ?? 0) || 0;
-  const owed = Number(payload.outstandingBalance ?? payload.outstanding_balance ?? 0) || 0;
+  const owed = Number(
+    payload.outstandingBalance ?? payload.outstanding_balance ?? payload.receivableAmount ?? payload.openingReceivable ?? 0
+  ) || 0;
   const credit = Number(payload.storeCredit ?? payload.store_credit ?? 0) || 0;
   const base = { customerId, type: 'OPENING', note: 'Opening balance from cloud', createdAt: '1970-01-01T00:00:00.000Z' };
   // Always write a POINTS opening row (even 0) so we never re-import later cloud totals.
@@ -1422,6 +1426,7 @@ function addStockMovement({
   productId, productName, type, quantity, previousStock, newStock,
   unit = 'Pcs', unitCost = 0, stockType = 'bulk', reason,
   supplierId = null, supplierName = null, reference = '', notes = '',
+  sourceReason = null, payload = null, syncStatus = 'PENDING',
 }) {
   const id = crypto.randomUUID();
   const totalCost = Number(quantity) * Number(unitCost);
@@ -1429,11 +1434,13 @@ function addStockMovement({
     `INSERT INTO stock_movements (
        id, product_id, product_name, type, quantity, previous_stock, new_stock,
        unit, unit_cost, total_cost, stock_type, reason, supplier_id, supplier_name,
-       reference, notes, status, sync_status, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Completed', 'PENDING', ?)`,
+       reference, notes, status, sync_status, created_at, source_reason, payload
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Completed', ?, ?, ?, ?)`,
     [id, productId, productName, type, Number(quantity), Number(previousStock), Number(newStock),
      unit, Number(unitCost), totalCost, stockType, reason,
-     supplierId, supplierName, reference || '', notes || '', new Date().toISOString()]
+     supplierId, supplierName, reference || '', notes || '',
+     syncStatus || 'PENDING', new Date().toISOString(),
+     sourceReason || null, payload ? JSON.stringify(payload) : null]
   );
   persist();
   return { id, productId, productName, type, quantity, previousStock, newStock, unit, unitCost, totalCost, stockType, reason };
@@ -1468,8 +1475,35 @@ function listStockMovements({ productId, type, limit = 100 } = {}) {
     reference: row.reference || '',
     notes: row.notes || '',
     status: row.status,
+    syncStatus: row.sync_status || 'PENDING',
+    sourceReason: row.source_reason || '',
+    payload: parseJson(row.payload, null),
     createdAt: row.created_at,
   }));
+}
+
+function isWarehouseStockMovement(row) {
+  const reason = String(row.reason || row.sourceReason || '');
+  if (/^POS Sale/i.test(reason) || /^Sales Return/i.test(reason)) return false;
+  return row.type === 'stock_in' || row.type === 'stock_out';
+}
+
+function listPendingStockMovements() {
+  return listStockMovements({ limit: 5000 }).filter((row) => {
+    const status = String(row.syncStatus || 'PENDING').toUpperCase();
+    const hasPushPayload = !!(row.payload && typeof row.payload === 'object') || !!String(row.sourceReason || '').trim();
+    return status !== 'SYNCED' && isWarehouseStockMovement(row) && hasPushPayload;
+  });
+}
+
+function markStockMovementSynced(id) {
+  run(`UPDATE stock_movements SET sync_status = 'SYNCED' WHERE id = ?`, [id]);
+  persist();
+}
+
+function markStockMovementFailed(id) {
+  run(`UPDATE stock_movements SET sync_status = 'FAILED' WHERE id = ?`, [id]);
+  persist();
 }
 
 function addLocalSale(sale) {
@@ -2158,6 +2192,7 @@ function pendingCounts() {
     subcategories: get(`SELECT COUNT(*) AS n FROM subcategories WHERE sync_status != '${SYNC_SYNCED}' OR sync_status IS NULL`)?.n || 0,
     products: get(`SELECT COUNT(*) AS n FROM products WHERE sync_status != '${SYNC_SYNCED}' OR sync_status IS NULL`)?.n || 0,
     suppliers: get(`SELECT COUNT(*) AS n FROM suppliers WHERE sync_status != '${SYNC_SYNCED}' OR sync_status IS NULL`)?.n || 0,
+    stockMovements: listPendingStockMovements().length,
   };
 }
 
@@ -2226,4 +2261,7 @@ module.exports = {
   adjustProductStockLocally,
   addStockMovement,
   listStockMovements,
+  listPendingStockMovements,
+  markStockMovementSynced,
+  markStockMovementFailed,
 };

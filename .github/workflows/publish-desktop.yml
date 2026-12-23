@@ -71,6 +71,7 @@ jobs:
         run: npx electron-builder --win nsis --x64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          ELECTRON_API_URL: https://accountbackend-production-eaf5.up.railway.app
       - uses: actions/upload-artifact@v4
         with:
           name: win-x64
@@ -95,6 +96,7 @@ jobs:
         run: npx electron-builder --mac dmg zip --arm64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          ELECTRON_API_URL: https://accountbackend-production-eaf5.up.railway.app
       - uses: actions/upload-artifact@v4
         with:
           name: mac-arm64
@@ -106,6 +108,7 @@ jobs:
         run: npx electron-builder --mac dmg zip --x64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          ELECTRON_API_URL: https://accountbackend-production-eaf5.up.railway.app
       - uses: actions/upload-artifact@v4
         with:
           name: mac-x64

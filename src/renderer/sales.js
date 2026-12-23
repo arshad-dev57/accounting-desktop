@@ -1083,7 +1083,13 @@ document.getElementById('btn-sync').addEventListener('click', runCatalogSync);
 btnBackToPos.addEventListener('click', () => {
   window.location.href = './sell.html';
 });
-btnLogout.addEventListener('click', () => api.auth.logout());
+btnLogout.addEventListener('click', () => {
+  if (typeof window.btConfirmSignOut === 'function') {
+    void window.btConfirmSignOut();
+    return;
+  }
+  api.auth.logout();
+});
 btnDeleteAll.addEventListener('click', handleDeleteAll);
 
 btnCreate.addEventListener('click', () => { showCreateView(); loadProducts(); loadTaxContext(); });

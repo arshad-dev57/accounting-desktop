@@ -58,25 +58,76 @@ function isFormOpen() {
 function showListView() {
   listView?.classList.add('show');
   formView?.classList.remove('show');
-  if (pageTitle) pageTitle.textContent = 'Products';
+  if (pageTitle) pageTitle.textContent = 'Items';
 }
 
 function showFormView(title) {
   listView?.classList.remove('show');
   formView?.classList.add('show');
-  if (pageTitle) pageTitle.textContent = title || 'Product';
+  if (pageTitle) pageTitle.textContent = title || 'Item';
 }
+
+const PROD_PAGE_SIZE = 50;
+let prodListPage = 1;
+const pagerEl = document.getElementById('prod-pager');
 
 function q() {
   return (searchInp.value || '').trim().toLowerCase();
 }
 
+function filteredProducts() {
+  const needle = q();
+  return products.filter((p) => {
+    if (!needle) return true;
+    const hay = [
+      p.name,
+      p.sku,
+      p.barcodeNumber,
+      p.barcode,
+      p.qrCode,
+      p.qr_code,
+      p.categoryName,
+      p.subcategoryName,
+      p.supplierName,
+    ]
+      .map((v) => String(v || '').toLowerCase())
+      .join(' ');
+    return hay.includes(needle);
+  });
+}
+
+function renderPager(total) {
+  if (!pagerEl) return;
+  const pages = Math.max(1, Math.ceil(total / PROD_PAGE_SIZE) || 1);
+  if (prodListPage > pages) prodListPage = pages;
+  if (prodListPage < 1) prodListPage = 1;
+  const start = total ? (prodListPage - 1) * PROD_PAGE_SIZE : 0;
+  const from = total ? start + 1 : 0;
+  const to = Math.min(start + PROD_PAGE_SIZE, total);
+  pagerEl.innerHTML = `
+    <span>Showing ${from} to ${to} of ${total} items · 50 per page</span>
+    <button type="button" class="btn btn-gray" data-prod-page="prev" ${prodListPage <= 1 ? 'disabled' : ''}>Previous</button>
+    <span>Page ${prodListPage} / ${pages}</span>
+    <button type="button" class="btn btn-gray" data-prod-page="next" ${prodListPage >= pages ? 'disabled' : ''}>Next</button>`;
+  pagerEl.querySelectorAll('[data-prod-page]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.prodPage === 'prev') prodListPage = Math.max(1, prodListPage - 1);
+      else prodListPage += 1;
+      render();
+    });
+  });
+}
+
 function render() {
-  const rows = products.filter((p) =>
-    `${p.name} ${p.sku} ${p.barcodeNumber || p.barcode}`.toLowerCase().includes(q())
-  );
-  if (!rows.length) {
-    tableWrap.innerHTML = '<div class="empty">No products found</div>';
+  const filtered = filteredProducts();
+  const pages = Math.max(1, Math.ceil(filtered.length / PROD_PAGE_SIZE) || 1);
+  if (prodListPage > pages) prodListPage = pages;
+  if (prodListPage < 1) prodListPage = 1;
+  const start = (prodListPage - 1) * PROD_PAGE_SIZE;
+  const rows = filtered.slice(start, start + PROD_PAGE_SIZE);
+  if (!filtered.length) {
+    tableWrap.innerHTML = '<div class="empty">No items found</div>';
+    renderPager(0);
     return;
   }
   tableWrap.innerHTML = `<table>
@@ -95,6 +146,7 @@ function render() {
       </td>
     </tr>`).join('')}</tbody>
   </table>`;
+  renderPager(filtered.length);
 }
 
 async function loadSettings() {
@@ -431,7 +483,7 @@ function renderForm() {
 
   formContainer.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
-      <h3 style="margin:0;">${editing ? 'Edit Product' : 'Add Product'}</h3>
+      <h3 style="margin:0;">${editing ? 'Edit Item' : 'Add Item'}</h3>
       <button type="button" class="btn btn-gray" id="btn-back-list">← Back to list</button>
     </div>
 
@@ -452,7 +504,7 @@ function renderForm() {
       <div class="form-panel ${currentFormTab === 'basic' ? 'active' : ''}" data-panel="basic">
         <div class="form-grid">
           <div class="field">
-            <label>Product Name *</label>
+            <label>Item Name *</label>
             <input type="text" id="f-name" value="${escapeAttr(editing?.name || '')}" required />
           </div>
           <div class="field">
@@ -480,7 +532,7 @@ function renderForm() {
           <div class="code-card">
             <div class="code-card-head">
               <div>
-                <label>Product QR</label>
+                <label>Item QR</label>
                 <p>Scan an existing QR, or auto-generate from SKU. This number is used on sales.</p>
               </div>
               <div class="code-card-actions">
@@ -496,7 +548,7 @@ function renderForm() {
             ${qrValue ? '<div class="code-ok">QR ready for POS / sales scanning.</div>' : ''}
           </div>
           <div class="field">
-            <label>Product Type</label>
+            <label>Item Type</label>
             <select id="f-product-type">
               <option value="">Select type...</option>
               ${(settingsData.productType || []).map(t => `<option value="${t.name}" ${editing?.productType === t.name ? 'selected' : ''}>${t.name}</option>`).join('')}
@@ -938,7 +990,7 @@ function renderForm() {
       
       <div class="form-actions">
         <button type="button" class="btn btn-gray" id="btn-cancel">Cancel</button>
-        <button type="submit" class="btn btn-brand">${editing ? 'Update Product' : 'Save Product'}</button>
+        <button type="submit" class="btn btn-brand">${editing ? 'Update Item' : 'Save Item'}</button>
       </div>
     </form>
   `;
@@ -994,7 +1046,7 @@ function openForm(product) {
   editing = product;
   currentFormTab = 'basic';
   if (formError) formError.textContent = '';
-  showFormView(product ? 'Edit Product' : 'Add Product');
+  showFormView(product ? 'Edit Item' : 'Add Item');
   renderForm();
 }
 
@@ -1083,7 +1135,7 @@ async function handleFormSubmit(e) {
     notes: document.getElementById('f-notes').value.trim(),
   };
 
-  if (!payload.name) { formError.textContent = 'Product name is required'; return; }
+  if (!payload.name) { formError.textContent = 'Item name is required'; return; }
   if (!payload.sku) { formError.textContent = 'SKU is required'; return; }
   if (!payload.categoryId) { formError.textContent = 'Category is required'; return; }
   if (!payload.supplierId) { formError.textContent = 'Supplier is required'; return; }
@@ -1118,7 +1170,7 @@ async function reload() {
 
   if (!res?.success) {
     console.error('[products] API failed:', res?.message);
-    tableWrap.innerHTML = `<div class="empty" style="color:#b91c1c;">${res?.message || 'Failed to load products'}</div>`;
+    tableWrap.innerHTML = `<div class="empty" style="color:#b91c1c;">${res?.message || 'Failed to load items'}</div>`;
     return;
   }
 
@@ -1135,7 +1187,10 @@ async function reload() {
   render();
 }
 
-searchInp.addEventListener('input', render);
+searchInp.addEventListener('input', () => {
+  prodListPage = 1;
+  render();
+});
 btnAdd.addEventListener('click', () => openForm(null));
 document.getElementById('btn-back').addEventListener('click', () => {
   window.location.href = './sell.html';
@@ -1193,7 +1248,7 @@ tableWrap.addEventListener('click', async (e) => {
     const product = products.find(p => (p.id || p._id) === id);
     if (product) openForm(product);
   }
-  if (delBtn && confirm('Delete this product?')) {
+  if (delBtn && confirm('Delete this item?')) {
     const id = delBtn.getAttribute('data-del');
     await api.catalog.deleteProduct(id);
     await reload();

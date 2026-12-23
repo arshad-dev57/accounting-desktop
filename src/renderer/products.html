@@ -6,7 +6,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline';"
     />
-    <title>Products — Bisonstechs</title>
+    <title>Items — Bisonstechs</title>
     <link rel="stylesheet" href="./shared.css" />
     <style>
       body { overflow: hidden; }
@@ -173,7 +173,7 @@
   <body>
     <div class="app">
       <div class="top">
-        <h1>Products</h1>
+        <h1>Items</h1>
         <div class="top-actions">
           <span id="tax-status-pill" style="display:none;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(16,185,129,.2);color:#a7f3d0;"></span>
           <div class="loc-picker">
@@ -188,9 +188,10 @@
           <div class="toolbar">
             <input id="search" type="text" placeholder="Search by name, SKU, or barcode..." />
             <button class="btn-ghost" id="btn-scan" type="button">📷 Scan QR/Barcode</button>
-            <button class="btn-brand" id="btn-add" type="button">+ Add Product</button>
+            <button class="btn-brand" id="btn-add" type="button">+ Add Item</button>
           </div>
           <div class="panel" id="table-wrap"></div>
+          <div class="pager" id="prod-pager"></div>
         </div>
 
         <div class="view" id="form-view">
