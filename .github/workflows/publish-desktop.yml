@@ -80,6 +80,9 @@ jobs:
 
   build-macos:
     name: macOS arm64 + x64 (DMG)
+    # GitHub hosted Mac runners are currently failing to acquire machines.
+    # Skip Mac until those runners recover; Windows still publishes.
+    if: false
     needs: prepare
     runs-on: macos-latest
     timeout-minutes: 45
@@ -118,6 +121,7 @@ jobs:
   publish-github-release:
     name: Publish GitHub Release
     needs: [prepare, build-windows-x64, build-macos]
+    if: always() && needs.prepare.result == 'success' && needs.build-windows-x64.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -140,6 +144,7 @@ jobs:
           for f in *-mac-arm64.dmg; do cp "$f" "Bisonstechs-POS-mac-arm64.dmg"; done
           for f in *-mac-x64.dmg; do cp "$f" "Bisonstechs-POS-mac-x64.dmg"; done
           for f in *-win-x64.exe; do cp "$f" "Bisonstechs-POS-win-x64.exe"; done
+          test -f Bisonstechs-POS-win-x64.exe
           find . -type f | sort
 
       - name: Tag and publish release
