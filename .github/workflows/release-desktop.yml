@@ -41,6 +41,8 @@ jobs:
 
   build-macos:
     name: macOS arm64 + x64 (DMG)
+    # GitHub hosted Mac runners are currently failing to acquire machines.
+    if: false
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -74,6 +76,7 @@ jobs:
   publish-github-release:
     name: Publish GitHub Release
     needs: [build-windows-x64, build-macos]
+    if: always() && needs.build-windows-x64.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - name: Download all build artifacts
