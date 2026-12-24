@@ -1991,7 +1991,14 @@ async function runPushToCloud({ retryFailed = false, quiet = false } = {}) {
     const retOk = returnResults.filter((r) => r.status === 'success' || r.status === 'skipped').length;
     const retFailList = returnResults.filter((r) => r.status === 'failed');
     const retFail = retFailList.length;
-    const catPushed = Number(catalogPush?.pushed || catalogPush?.data?.pushed || 0);
+    const catSummary = catalogPush?.summary || catalogPush?.data?.summary || {};
+    const catPushed = Number(catSummary.productsCreated || 0)
+      + Number(catSummary.productsUpdated || 0)
+      + Number(catSummary.categoriesCreated || 0)
+      + Number(catSummary.categoriesUpdated || 0)
+      + Number(catSummary.subcategoriesCreated || 0)
+      + Number(catSummary.subcategoriesUpdated || 0)
+      || Number(catalogPush?.data?.pushed || 0);
     const stockPushed = Number(catalogPush?.summary?.stockMovements || catalogPush?.stockPush?.pushed || 0);
     const stockFailed = Number(catalogPush?.summary?.failed || 0) && catalogPush?.code === 'STOCK_PUSH_FAILED'
       ? Number(catalogPush?.summary?.failed || 0)

@@ -292,6 +292,7 @@ async function open(userDataPath, options = {}) {
   run(`UPDATE subcategories SET sync_status = 'SYNCED' WHERE sync_status IS NULL`);
   run(`UPDATE products SET sync_status = 'SYNCED' WHERE sync_status IS NULL`);
   run(`UPDATE suppliers SET sync_status = 'SYNCED' WHERE sync_status IS NULL`);
+  repairDuplicateAndMissingSyncIds();
   persist();
   activeCompanyId = nextScope;
 }
@@ -1995,26 +1996,73 @@ function requeueRestaurantProductFieldsOnce() {
   return n > 0;
 }
 
+/**
+ * A previous bug assigned one UUID to every row whose sync_id was NULL.
+ * Shared sync ids make Push treat thousands of products as one cloud record,
+ * then fail on SKU unique constraints and retry the whole catalog every time.
+ */
+function repairDuplicateAndMissingSyncIds() {
+  let changed = 0;
+  for (const table of ['categories', 'subcategories', 'products']) {
+    const missing = all(
+      `SELECT id FROM ${table} WHERE sync_id IS NULL OR TRIM(sync_id) = ''`
+    );
+    for (const row of missing) {
+      run(
+        `UPDATE ${table}
+         SET sync_id = ?,
+             sync_status = CASE
+               WHEN sync_status IS NULL OR sync_status = '${SYNC_SYNCED}' THEN '${SYNC_PENDING}'
+               ELSE sync_status
+             END
+         WHERE id = ?`,
+        [crypto.randomUUID(), row.id]
+      );
+      changed += 1;
+    }
+
+    const dups = all(
+      `SELECT sync_id FROM ${table}
+       WHERE sync_id IS NOT NULL AND TRIM(sync_id) != ''
+       GROUP BY sync_id
+       HAVING COUNT(*) > 1`
+    );
+    for (const dup of dups) {
+      const rows = all(`SELECT id FROM ${table} WHERE sync_id = ?`, [dup.sync_id]);
+      for (const row of rows.slice(1)) {
+        run(
+          `UPDATE ${table} SET sync_id = ?, sync_status = '${SYNC_PENDING}' WHERE id = ?`,
+          [crypto.randomUUID(), row.id]
+        );
+        changed += 1;
+      }
+      run(
+        `UPDATE ${table} SET sync_status = '${SYNC_PENDING}'
+         WHERE sync_id = ? AND sync_status = '${SYNC_FAILED}'`,
+        [dup.sync_id]
+      );
+    }
+  }
+  if (changed) {
+    console.log(`[sqlite] repaired ${changed} missing/duplicate sync id(s)`);
+    persist();
+  }
+  return changed;
+}
+
 function listPendingSync() {
   const now = new Date().toISOString();
   try {
     requeueRestaurantProductFieldsOnce();
   } catch (_) { /* ignore */ }
-  const ensure = (table) => {
-    run(
-      `UPDATE ${table} SET sync_id = ?, sync_status = IFNULL(sync_status, '${SYNC_PENDING}') WHERE sync_id IS NULL`,
-      [crypto.randomUUID()]
-    );
-  };
-  ensure('categories');
-  ensure('subcategories');
-  ensure('products');
+  repairDuplicateAndMissingSyncIds();
 
   const categories = all(
     `SELECT c.* FROM categories c
      WHERE (c.sync_status IS NULL OR c.sync_status != 'SYNCED')
        AND (c.is_deleted = 0 OR c.is_deleted IS NULL)`
   ).map((row) => ({
+    id: row.id,
     syncId: row.sync_id || newSyncId(),
     name: row.name || '',
     code: row.code || '',
@@ -2031,6 +2079,7 @@ function listPendingSync() {
      WHERE (s.sync_status IS NULL OR s.sync_status != 'SYNCED')
        AND (s.is_deleted = 0 OR s.is_deleted IS NULL)`
   ).map((row) => ({
+    id: row.id,
     syncId: row.sync_id || newSyncId(),
     name: row.name || '',
     parentSyncId: row.parent_sync_id || '',
@@ -2066,6 +2115,7 @@ function listPendingSync() {
     const subcategoryName = row.subcategory_name || row.sub_via_cat_name || '';
     const categoryName = row.category_name || row.parent_via_sub_name || '';
     return {
+      id: row.id,
       syncId: row.sync_id || newSyncId(),
       name: row.name || '',
       sku: row.sku || extra.sku || '',
