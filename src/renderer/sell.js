@@ -146,6 +146,8 @@ let activeParent = null;
 let subcategories = [];
 let selectedCategoryId = 'All';
 let products = [];
+let productPage = 1;
+const PRODUCT_PAGE_SIZE = 48;
 let cart = [];
 let selectedCustomer = null;
 let customerCreditInfo = null;
@@ -2092,25 +2094,33 @@ function renderCategoryLayout() {
 
     mainCategoriesGrid.innerHTML = '';
     const mains = rootCategories(categories);
-    if (mains.length === 0) {
-      mainCategoriesGrid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; color: var(--muted); padding: 24px;">No categories found</div>';
-    } else {
-      mains.forEach(cat => {
-        const card = document.createElement('div');
-        card.className = 'category-card';
-        const img = categoryImageOf(cat);
-        const imgSrc = String(img).replace(/"/g, '&quot;');
-        card.innerHTML = `
-          <div class="category-card-img">
-            ${img ? `<img src="${imgSrc}" alt="${escapeHtmlAttr(cat.name || '')}" referrerpolicy="no-referrer" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline';" />` : ''}
-            <span style="font-size:32px; color: var(--brand); ${img ? 'display:none;' : ''}">📁</span>
-          </div>
-          <span class="category-card-name"><b>${escapeHtmlAttr(cat.name || '')}</b></span>
-        `;
-        card.addEventListener('click', () => openMainCategory(cat));
-        mainCategoriesGrid.appendChild(card);
-      });
-    }
+
+    const allCard = document.createElement('div');
+    allCard.className = 'category-card';
+    allCard.innerHTML = `
+      <div class="category-card-img">
+        <span style="font-size:32px; color: var(--brand);">🗂️</span>
+      </div>
+      <span class="category-card-name"><b>All</b></span>
+    `;
+    allCard.addEventListener('click', () => openAllCategory());
+    mainCategoriesGrid.appendChild(allCard);
+
+    mains.forEach(cat => {
+      const card = document.createElement('div');
+      card.className = 'category-card';
+      const img = categoryImageOf(cat);
+      const imgSrc = String(img).replace(/"/g, '&quot;');
+      card.innerHTML = `
+        <div class="category-card-img">
+          ${img ? `<img src="${imgSrc}" alt="${escapeHtmlAttr(cat.name || '')}" referrerpolicy="no-referrer" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline';" />` : ''}
+          <span style="font-size:32px; color: var(--brand); ${img ? 'display:none;' : ''}">📁</span>
+        </div>
+        <span class="category-card-name"><b>${escapeHtmlAttr(cat.name || '')}</b></span>
+      `;
+      card.addEventListener('click', () => openMainCategory(cat));
+      mainCategoriesGrid.appendChild(card);
+    });
 
     productsGrid.style.display = 'none';
     mainCategoriesGrid.style.display = 'grid';
@@ -2120,6 +2130,47 @@ function renderCategoryLayout() {
 function categoryImageOf(cat) {
   if (!cat || typeof cat !== 'object') return '';
   return String(cat.mainImage || cat.image || cat.imageUrl || '').trim();
+}
+
+function productCategoryIds(p) {
+  return [
+    p?.categoryId,
+    p?.category_id,
+    p?.category,
+    p?.subcategoryId,
+    p?.subcategory_id,
+    p?.subCategory,
+    p?.subCategoryId,
+  ]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && v !== 'All');
+}
+
+function categoryFilterIds(categoryId) {
+  const ids = new Set([String(categoryId)]);
+  const root = (categories || []).find((c) => categoryIdOf(c) === String(categoryId));
+  if (root) {
+    categoryChildren(root).forEach((child) => {
+      const id = categoryIdOf(child);
+      if (id) ids.add(id);
+    });
+  }
+  return ids;
+}
+
+function productMatchesCategory(p, categoryId) {
+  if (!categoryId || categoryId === 'All') return true;
+  const wanted = categoryFilterIds(categoryId);
+  return productCategoryIds(p).some((id) => wanted.has(id));
+}
+
+function openAllCategory() {
+  activeParent = { id: 'All', name: 'All' };
+  subcategories = [];
+  selectedCategoryId = 'All';
+  if (productSearchInp) productSearchInp.value = '';
+  renderCategoryLayout();
+  loadCategoryProducts('All');
 }
 
 function openMainCategory(cat) {
@@ -2156,18 +2207,25 @@ async function loadCategoryProducts(categoryId) {
   let res = await api.catalog.listProducts();
   let productList = Array.isArray(res?.data) ? res.data : [];
 
-  // Filter by category if specified
+  const localCount = productList.length;
+
+  // All includes every sellable item, including those saved without a category.
+  // A specific category only shows items assigned to it or its subcategories.
   if (categoryId && categoryId !== 'All') {
-    productList = productList.filter(p => p.categoryId === categoryId || p.category_id === categoryId);
+    productList = productList.filter((p) => productMatchesCategory(p, categoryId));
   }
 
   if (productList.length) {
     products = productList;
+    productPage = 1;
     renderProducts();
-  } else {
-    // If local is empty, show message — user should use Sync button
+  } else if (!localCount) {
     console.warn('[POS] Local products empty — use Sync button to load from cloud');
     productsGrid.innerHTML = `<div style="grid-column: 1/-1; text-align: center; color: var(--muted); padding: 24px;">No products found — use Sync to load from cloud</div>`;
+  } else {
+    products = [];
+    productPage = 1;
+    renderProducts();
   }
 }
 
@@ -2241,9 +2299,18 @@ function renderProducts() {
   backCard.addEventListener('click', goToCategories);
   productsGrid.appendChild(backCard);
 
-  products.forEach(p => {
-    if (isIngredientItem(p) && resolveItemType(p) === 'INGREDIENT') return;
-    if (p.showInPos === false) return;
+  const sellable = products.filter((p) => {
+    if (isIngredientItem(p) && resolveItemType(p) === 'INGREDIENT') return false;
+    if (p.showInPos === false) return false;
+    return true;
+  });
+  const totalPages = Math.max(1, Math.ceil(sellable.length / PRODUCT_PAGE_SIZE));
+  if (productPage > totalPages) productPage = totalPages;
+  if (productPage < 1) productPage = 1;
+  const pageStart = (productPage - 1) * PRODUCT_PAGE_SIZE;
+  const pageItems = sellable.slice(pageStart, pageStart + PRODUCT_PAGE_SIZE);
+
+  pageItems.forEach(p => {
     const card = document.createElement('div');
     const expiry = getExpiryStatus(p);
     const menu = isMenuItem(p);
@@ -2325,6 +2392,32 @@ function renderProducts() {
     });
     productsGrid.appendChild(card);
   });
+
+  if (sellable.length > PRODUCT_PAGE_SIZE) {
+    const pager = document.createElement('div');
+    pager.style.cssText = 'grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 4px 4px;color:var(--muted);font-size:13px;';
+    const from = pageStart + 1;
+    const to = Math.min(pageStart + PRODUCT_PAGE_SIZE, sellable.length);
+    pager.innerHTML = `
+      <span>Showing ${from}–${to} of ${sellable.length} items</span>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn-clear-cart" id="btn-prod-page-prev" ${productPage <= 1 ? 'disabled' : ''} style="padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer;">Previous</button>
+        <span>Page ${productPage} / ${totalPages}</span>
+        <button type="button" class="btn-clear-cart" id="btn-prod-page-next" ${productPage >= totalPages ? 'disabled' : ''} style="padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer;">Next</button>
+      </div>
+    `;
+    productsGrid.appendChild(pager);
+    pager.querySelector('#btn-prod-page-prev')?.addEventListener('click', () => {
+      if (productPage <= 1) return;
+      productPage -= 1;
+      renderProducts();
+    });
+    pager.querySelector('#btn-prod-page-next')?.addEventListener('click', () => {
+      if (productPage >= totalPages) return;
+      productPage += 1;
+      renderProducts();
+    });
+  }
 }
 
 // Live Search with Debounce
@@ -2357,6 +2450,7 @@ productSearchInp?.addEventListener('input', () => {
     const res = await api.pos.searchProducts(payload);
     if (res?.success && Array.isArray(res.data)) {
       products = res.data;
+      productPage = 1;
       renderProducts();
     } else {
       productsGrid.innerHTML = `<div style="grid-column: 1/-1; text-align: center; color: #ef4444; padding: 24px;">${res?.message || 'Error searching products'}</div>`;
@@ -5734,8 +5828,8 @@ async function loadLocalProducts() {
 
 async function afterProductChange() {
   await loadLocalProducts();
-  if (selectedCategoryId && selectedCategoryId !== 'All') {
-    try { await loadCategoryProducts(selectedCategoryId); } catch (_) { /* ignore */ }
+  if (activeParent) {
+    try { await loadCategoryProducts(selectedCategoryId || 'All'); } catch (_) { /* ignore */ }
   }
 }
 
