@@ -1184,79 +1184,6 @@ function createMainWindow() {
       appView.webContents.setZoomLevel(0);
     }
     console.log('[renderer] finish url=', appView.webContents.getURL(), 'bounds=', JSON.stringify(appView.getBounds()));
-    setTimeout(() => {
-      appView.webContents.executeJavaScript(`(() => {
-        try {
-          // Capture console errors
-          window.__errors = [];
-          window.addEventListener('error', e => window.__errors.push(e.message));
-          
-          const W = window.innerWidth, H = window.innerHeight;
-          const center = document.elementFromPoint(W/2, H/2);
-          
-          // Get all buttons and check their onclick/addEventListener status
-          const buttons = [...document.querySelectorAll('button, .tab-btn, .nav-item, a.btn')];
-          const btnInfo = buttons.slice(0, 10).map(b => ({
-            tag: b.tagName,
-            id: b.id,
-            cls: b.className.slice(0, 30),
-            text: b.textContent.trim().slice(0, 20),
-            disabled: b.disabled,
-            onclick: b.onclick ? 'has-onclick' : 'no-onclick',
-            rect: (() => { const r = b.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; })()
-          }));
-          
-          // Try to find sidebar tabs specifically
-          const sidebar = document.querySelector('.sidebar, #sidebar, nav, .nav');
-          const sidebarBtns = sidebar ? [...sidebar.querySelectorAll('button, .tab-btn, a, [role=tab]')].slice(0, 10).map(b => ({
-            tag: b.tagName,
-            cls: b.className.slice(0, 40),
-            text: b.textContent.trim().slice(0, 25),
-            hasClick: b.onclick !== null || b.getAttribute('data-tab') || b.getAttribute('href'),
-            rect: (() => { const r = b.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; })()
-          })) : 'no-sidebar-found';
-          
-          // Check product grid state
-          const grid = document.querySelector('.products-grid, .product-grid, #products-grid, [class*=product-grid]');
-          const gridHTML = grid ? grid.innerHTML.slice(0, 500) : 'no-grid';
-          
-          return JSON.stringify({
-            dims: W + 'x' + H,
-            hasBisonDesktop: typeof window.bisonDesktop !== 'undefined',
-            bodyPointerEvents: getComputedStyle(document.body).pointerEvents,
-            coveringDivs: [...document.querySelectorAll('div')].filter(d => {
-              const r = d.getBoundingClientRect();
-              const cs = getComputedStyle(d);
-              return r.width >= W*0.9 && r.height >= H*0.9 && r.top <= 0 && r.left <= 0
-                && cs.position === 'fixed' && cs.pointerEvents !== 'none';
-            }).map(d => d.id || d.className.slice(0, 30) || 'anon'),
-            centerEl: center ? (center.id || center.className.slice(0, 30) || center.tagName) : 'null',
-            buttons: btnInfo,
-            sidebar: sidebarBtns,
-                         gridHTML: gridHTML,
-            errors: window.__errors ? window.__errors.slice(0, 5) : [],
-            bootSteps: window.__bootSteps ? window.__bootSteps.slice(0, 20) : 'none',
-          });
-        } catch (e) { return 'PROBE-ERR: ' + e.message + ' | ' + e.stack; }
-      })()`).then(r => console.log('[probe3]', r)).catch(e => console.error('[probe3] fail', e.message));
-      // SECOND PROBE: manually invoke boot() and capture exactly what happens
-      appView.webContents.executeJavaScript(`(async () => {
-        const out = { readyState: document.readyState, hadBoot: typeof boot, bootSteps: window.__bootSteps };
-        if (typeof boot === 'function') {
-          try {
-            await Promise.race([boot(), new Promise((_,rej)=>setTimeout(()=>rej(new Error('boot timed out (>8s)')),8000))]);
-            out.bootResult = 'RESOLVED';
-          } catch(e) {
-            out.bootResult = 'THREW: ' + e.message;
-            out.bootStack = (e.stack||'').split('\\n').slice(0,3).join(' | ');
-          }
-          out.bootStepsAfter = window.__bootSteps.slice(0,30);
-        } else {
-          out.bootResult = 'boot NOT a function — top-level failed before defining it (can we even do manual? boot is hoisted)';
-        }
-        return JSON.stringify(out);
-      })()`).then(r => console.log('[probe4]', r)).catch(e => console.error('[probe4] fail', e.message));
-    }, 6000);
   });
 
   mainWindow.addBrowserView(titleBarView);
@@ -1727,6 +1654,52 @@ function registerIpc() {
         for (const f of tmpFiles) {
           try { fs.unlinkSync(f); } catch { /* ignore */ }
         }
+      }, 15000);
+    }
+  });
+
+  ipcMain.handle('print:a4Html', async (_event, payload) => {
+    const html = String(payload?.html || '');
+    if (!html) return { ok: false, error: 'empty-html' };
+    let printWin = null;
+    const tmpPath = path.join(app.getPath('temp'), 'bison-a4-print-' + Date.now() + '.html');
+    try {
+      fs.writeFileSync(tmpPath, html, 'utf8');
+      printWin = new BrowserWindow({
+        show: false,
+        width: 794,
+        height: 1123,
+        backgroundColor: '#ffffff',
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+        },
+      });
+      await printWin.loadFile(tmpPath);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await new Promise((resolve, reject) => {
+        printWin.webContents.print(
+          {
+            silent: false,
+            printBackground: true,
+            pageSize: 'A4',
+            margins: { marginType: 'none' },
+            scaleFactor: 100,
+          },
+          (success, failureReason) => {
+            if (success) resolve();
+            else reject(new Error(failureReason || 'print-cancelled'));
+          }
+        );
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message || 'a4-print-failed' };
+    } finally {
+      try { if (printWin && !printWin.isDestroyed()) printWin.close(); } catch { /* ignore */ }
+      setTimeout(() => {
+        try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
       }, 15000);
     }
   });
@@ -3667,6 +3640,41 @@ function registerIpc() {
         message: lastError || err.message || 'Could not load receipt settings',
         data: null,
       };
+    }
+  });
+
+  handle('pos:getSalesPrintLayout', async () => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      const live = await posApi.getSalesPrintLayout(auth.session.accessToken);
+      if (live?.success) {
+        return { success: true, data: live.data || { layout: null }, fromCache: false };
+      }
+      return {
+        success: false,
+        fromCache: true,
+        message: live?.message || 'Could not load sales print layout',
+        data: null,
+      };
+    } catch (err) {
+      return { success: false, fromCache: true, message: err.message || 'Could not load sales print layout', data: null };
+    }
+  });
+
+  handle('pos:saveSalesPrintLayout', async (_event, layout) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    const next = String(layout || '').trim();
+    if (!['sales_tax', 'procurement', 'confirmation', 'grid'].includes(next)) {
+      return { success: false, message: 'Invalid print layout' };
+    }
+    try {
+      const live = await posApi.saveSalesPrintLayout(auth.session.accessToken, next);
+      if (live?.success) return { success: true, data: live.data || { layout: next }, fromCache: false };
+      return { success: false, message: live?.message || 'Could not save sales print layout', data: { layout: next } };
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not save sales print layout', data: { layout: next } };
     }
   });
 

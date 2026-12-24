@@ -1202,6 +1202,66 @@
         font-size: 12px;
         color: var(--muted);
       }
+      .sale-print-mode-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 12px;
+      }
+      .sale-print-mode-card {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 12px;
+        background: #fff;
+        cursor: pointer;
+      }
+      .sale-print-mode-card:hover { background: #f8fafc; }
+      .sale-print-mode-card.active {
+        border-color: #014582;
+        background: #eff6ff;
+      }
+      .sale-print-mode-card b { display: block; font-size: 13px; color: #0f172a; }
+      .sale-print-mode-card small { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); }
+      .sales-layout-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 8px;
+      }
+      .sales-layout-card {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 12px;
+        background: #fff;
+        cursor: pointer;
+      }
+      .sales-layout-card:hover { background: #f8fafc; }
+      .sales-layout-card.active {
+        border-color: #014582;
+        background: #eff6ff;
+      }
+      .sales-layout-card b { display: block; font-size: 13px; color: #0f172a; }
+      .sales-layout-card small { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); }
+      .sales-layout-preview {
+        margin-top: 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        overflow: hidden;
+        background: #fff;
+        min-height: 360px;
+      }
+      .sales-layout-preview iframe {
+        width: 100%;
+        height: 420px;
+        border: 0;
+        background: #fff;
+      }
       .receipt-settings-grid {
         display: grid;
         grid-template-columns: 1.15fr 0.85fr;
@@ -1241,6 +1301,46 @@
         font-size: 13px;
       }
       .receipt-toggle:last-child { border-bottom: 0; }
+      .switch-toggle {
+        position: relative;
+        display: inline-flex;
+        width: 46px;
+        height: 26px;
+        flex: 0 0 auto;
+      }
+      .switch-toggle input {
+        position: absolute;
+        opacity: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        cursor: pointer;
+        z-index: 1;
+      }
+      .switch-slider {
+        position: absolute;
+        inset: 0;
+        background: #cbd5e1;
+        border-radius: 999px;
+        transition: background 0.18s ease;
+      }
+      .switch-slider::before {
+        content: '';
+        position: absolute;
+        width: 20px;
+        height: 20px;
+        left: 3px;
+        top: 3px;
+        background: #fff;
+        border-radius: 50%;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+        transition: transform 0.18s ease;
+      }
+      .switch-toggle input:checked + .switch-slider { background: #014582; }
+      .switch-toggle input:checked + .switch-slider::before { transform: translateX(20px); }
+      .switch-toggle input:focus-visible + .switch-slider {
+        box-shadow: 0 0 0 3px rgba(1, 69, 130, 0.25);
+      }
       .receipt-feature {
         border: 1px solid #c7d7ea;
         background: #f4f8fc;
@@ -1710,6 +1810,9 @@
         max-height: 90vh;
         overflow-y: auto;
       }
+      .receipt-modal-box.a4-preview {
+        width: min(860px, 94vw);
+      }
       
       /* Receipt CSS style */
       .receipt-paper {
@@ -1721,6 +1824,17 @@
         border: 1px solid #cbd5e1;
         border-radius: 8px;
         line-height: 1.4;
+      }
+      .receipt-paper.a4-preview {
+        padding: 0;
+        font-family: Arial, Helvetica, sans-serif;
+        overflow: hidden;
+      }
+      .receipt-paper.a4-preview iframe {
+        width: 100%;
+        height: 520px;
+        border: 0;
+        background: #fff;
       }
 
       /* Returns View Grid */
@@ -2970,7 +3084,7 @@
             <div class="panel-content">
               <div class="panel-header" style="margin-bottom:16px;">
                 <h2 style="margin:0;">POS settings</h2>
-                <p class="settings-muted" style="margin:6px 0 0;">Left menu se section choose karein — har setting ka apna Save button hai.</p>
+                <p class="settings-muted" style="margin:6px 0 0;"></p>
               </div>
 
               <div class="settings-page">
@@ -2978,15 +3092,23 @@
                   <div class="settings-nav-title">Sections</div>
                   <button type="button" class="settings-nav-btn active" data-settings-section="printing">
                     Printing &amp; slips
-                    <small>Receipt · Token · Template</small>
+                    <small>Receipt · Report · Token</small>
                   </button>
                   <button type="button" class="settings-nav-btn" data-settings-section="numbers">
                     Invoice numbers
                     <small>Receipt serial sequence</small>
                   </button>
+                  <button type="button" class="settings-nav-btn" data-settings-section="stock">
+                    Stock
+                    <small>Negative stock on sell</small>
+                  </button>
+                  <button type="button" class="settings-nav-btn" data-settings-section="reports">
+                    Reports
+                    <small>Sales invoice · 4 formats</small>
+                  </button>
                   <button type="button" class="settings-nav-btn" data-settings-section="sync">
                     Cloud sync
-                    <small>Push / Get offline data</small>
+                    <small>Push / Get · Auto sync</small>
                   </button>
                   <button type="button" class="settings-nav-btn" data-settings-section="backup">
                     Backup
@@ -3010,13 +3132,31 @@
                       <p class="settings-muted">Full bill / invoice after checkout. Ye token nahi hai.</p>
                       <div class="receipt-feature">
                         <label class="receipt-toggle" style="border:0;padding:0;">
-                          <span style="font-weight:700;">Auto-print receipt on sale</span>
+                          <span style="font-weight:700;">Auto-print on sale</span>
                           <input type="checkbox" id="settings-enable-thermal" />
                         </label>
-                        <p>Checkout ke baad full customer receipt print hogi.</p>
+                        <p id="settings-auto-print-help">Checkout ke baad selected print type auto print hogi.</p>
                       </div>
+                      <p class="settings-muted" style="margin:14px 0 0;">Sale ke baad kya print hoga — receipt ya A4 report.</p>
+                      <div class="sale-print-mode-grid" id="sale-print-mode-options">
+                        <label class="sale-print-mode-card active">
+                          <input type="radio" name="sale-print-mode" value="receipt" checked />
+                          <span>
+                            <b>Receipt</b>
+                            <small>Thermal bill, jaise abhi print hota hai (58/80mm).</small>
+                          </span>
+                        </label>
+                        <label class="sale-print-mode-card">
+                          <input type="radio" name="sale-print-mode" value="report" />
+                          <span>
+                            <b>Report</b>
+                            <small>A4 printer par invoice/report, Settings → Reports wala format.</small>
+                          </span>
+                        </label>
+                      </div>
+                      <p class="settings-muted" id="sale-print-mode-status" style="margin-top:8px;font-size:12px;"></p>
                       <div class="settings-actions">
-                        <button class="btn-add-custom" id="btn-save-settings" type="button">Save receipt print</button>
+                        <button class="btn-add-custom" id="btn-save-settings" type="button">Save print settings</button>
                       </div>
                     </div>
 
@@ -3253,22 +3393,81 @@
                     </div>
                   </section>
 
+                  <!-- ── Stock ── -->
+                  <section class="settings-section" id="settings-section-stock" data-settings-section="stock">
+                    <div class="settings-section-head">
+                      <h3>Stock</h3>
+                      <p>Sell page par stock zero ya negative ho to bhi invoice banana hai ya nahi.</p>
+                    </div>
+                    <div class="settings-card" id="stock-settings-card">
+                      <div class="settings-card-head">
+                        <h3>Negative stocking</h3>
+                        <span class="settings-tag local">This PC</span>
+                      </div>
+                      <p class="settings-muted">
+                        Allow on ho to Sell page kisi item ki invoice stock 0 ya negative hone ke bawajood bana degi.
+                        Off ho to out-of-stock item cart mein add nahi hoga.
+                      </p>
+                      <div class="receipt-feature">
+                        <label class="receipt-toggle" style="border:0;padding:0;">
+                          <span style="font-weight:700;">Allow negative stock</span>
+                          <input type="checkbox" id="settings-allow-negative-stock" />
+                        </label>
+                        <p>On: stock kam / negative hone par bhi sell aur invoice ho sakti hai. Stock aur minus ho jayega.</p>
+                      </div>
+                      <div class="settings-actions">
+                        <button class="btn-add-custom" id="btn-save-stock-settings" type="button">Save stock settings</button>
+                      </div>
+                      <p class="settings-muted" id="stock-settings-status" style="margin-top:8px;font-size:12px;"></p>
+                    </div>
+                  </section>
+
+                  <!-- ── Reports ── -->
+                  <section class="settings-section" id="settings-section-reports" data-settings-section="reports">
+                    <div class="settings-section-head">
+                      <h3>Reports</h3>
+                    </div>
+                    <div class="settings-card" id="sales-layout-settings-card">
+                      <div class="settings-card-head">
+                        <h3>Sales report format</h3>
+                        <span class="settings-tag local">This PC</span>
+                      </div>
+                      <div class="sales-layout-grid" id="sales-layout-options"></div>
+                      <div class="settings-actions">
+                        <button class="btn-add-custom" id="btn-save-sales-layout" type="button">Save report format</button>
+                        <button class="btn-add-custom" id="btn-preview-sales-layout" type="button" style="background:#0f766e;">Preview</button>
+                        <button class="btn-add-custom" id="btn-sync-sales-layout" type="button" style="background:#1d4ed8;">Sync from web</button>
+                      </div>
+                      <p class="settings-muted" id="sales-layout-status" style="margin-top:8px;font-size:12px;"></p>
+                      <div class="sales-layout-preview" id="sales-layout-preview">
+                        <iframe id="sales-layout-preview-frame" title="Sales layout preview"></iframe>
+                      </div>
+                    </div>
+                  </section>
+
                   <!-- ── Sync ── -->
                   <section class="settings-section" id="settings-section-sync" data-settings-section="sync">
                     <div class="settings-section-head">
                       <h3>Cloud sync</h3>
-                      <p>Offline pehle — Push se upload, Get se latest catalog download.</p>
                     </div>
                     <div class="settings-card" id="cloud-sync-card">
                       <div class="settings-card-head">
                         <h3>Cloud Synchronization</h3>
                         <span class="settings-tag cloud">ERP cloud</span>
                       </div>
-                      <p class="settings-muted">
-                        <b>Push</b> = local pending records upload.
-                        <b>Get</b> = latest products / ERP data download.
-                        Dono ek saath nahi chalte.
-                      </p>
+                      <div class="receipt-feature" style="margin:12px 0;">
+                        <label class="receipt-toggle" style="border:0;padding:0;">
+                          <span style="font-weight:700;">Enable sync</span>
+                          <span class="switch-toggle">
+                            <input type="checkbox" id="settings-enable-auto-sync" />
+                            <span class="switch-slider"></span>
+                          </span>
+                        </label>
+                      </div>
+                      <div class="settings-actions" style="margin-top:0;margin-bottom:8px;">
+                        <button class="btn-add-custom" id="btn-save-auto-sync" type="button">Save sync setting</button>
+                      </div>
+                      <p class="settings-muted" id="auto-sync-status" style="margin:0 0 8px;font-size:12px;"></p>
                       <div class="cloud-sync-status-grid" id="cloud-sync-status-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0;">
                         <div class="settings-kpi"><span>Connection</span><b id="cloud-sync-connection">Checking…</b></div>
                         <div class="settings-kpi"><span>Pending</span><b id="cloud-sync-pending">0</b></div>
@@ -4503,6 +4702,7 @@
     <script src="./location.js"></script>
     <script src="./scan-code.js"></script>
     <script src="./pos-receipt.js"></script>
+    <script src="./pos-sales-layout.js"></script>
     <script src="./product-codes.js"></script>
     <script src="./optical-profile.js"></script>
     <script src="./sell.js"></script>

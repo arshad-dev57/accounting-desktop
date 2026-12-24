@@ -166,8 +166,16 @@ let posSettings = {
   enableBarcodeScanner: true,
   enablePaymentTerminal: false,
   autoPrintOnSale: false,
+  salePrintMode: 'receipt',
   loyaltyEnabled: true,
+  allowNegativeStock: false,
+  enableAutoSync: false,
 };
+
+const AUTO_PUSH_INTERVAL_MS = 60 * 60 * 1000;
+let autoPushTimer = null;
+let autoPushNextAt = 0;
+let cloudSyncBusy = false;
 
 const liveClockEl = document.getElementById('live-clock');
 const cashierMetaEl = document.getElementById('cashier-meta');
@@ -370,6 +378,10 @@ function loadLocalSettings() {
   // Wire to Settings form (scanner/terminal stay on by default; UI removed)
   const thermal = document.getElementById('settings-enable-thermal');
   if (thermal) thermal.checked = !!posSettings.autoPrintOnSale;
+  fillPrintModeSettingsForm();
+  fillAutoSyncSettingsForm();
+  fillStockSettingsForm();
+  fillSalesLayoutSettingsForm();
   fillReceiptSettingsForm();
   void loadInvoiceSerialSettings();
   if (isRestaurantPos) void loadRestaurantTokenSettings();
@@ -427,14 +439,170 @@ function updateTokenFlowStatus(saved) {
   if (fields) fields.style.opacity = enabled ? '1' : '0.72';
 }
 
+function salePrintMode() {
+  return posSettings.salePrintMode === 'report' ? 'report' : 'receipt';
+}
+
+function salePrintBranding() {
+  return window.PosReceipt?.resolveReceiptCompany?.(companyProfile);
+}
+
+function fillPrintModeSettingsForm() {
+  const mode = salePrintMode();
+  document.querySelectorAll('input[name="sale-print-mode"]').forEach((input) => {
+    input.checked = input.value === mode;
+    input.closest('.sale-print-mode-card')?.classList.toggle('active', input.checked);
+  });
+  const help = document.getElementById('settings-auto-print-help');
+  if (help) {
+    help.textContent = mode === 'report'
+      ? 'Checkout ke baad A4 report/invoice print hogi.'
+      : 'Checkout ke baad thermal customer receipt print hogi.';
+  }
+  const status = document.getElementById('sale-print-mode-status');
+  if (status) {
+    status.textContent = mode === 'report'
+      ? 'Selected: Report · A4 printer · format Settings → Reports se aata hai'
+      : 'Selected: Receipt · thermal printer · current bill format';
+  }
+}
+
 function saveLocalSettings() {
   const thermal = document.getElementById('settings-enable-thermal');
   if (thermal) posSettings.autoPrintOnSale = !!thermal.checked;
+  const selectedMode = document.querySelector('input[name="sale-print-mode"]:checked');
+  posSettings.salePrintMode = selectedMode?.value === 'report' ? 'report' : 'receipt';
   // Keep scanner enabled unless explicitly disabled in stored settings
   if (posSettings.enableBarcodeScanner == null) posSettings.enableBarcodeScanner = true;
 
   localStorage.setItem('pos_settings', JSON.stringify(posSettings));
-  showToast('Receipt print settings saved (this does not enable tokens)', 'success');
+  fillPrintModeSettingsForm();
+  showToast(
+    salePrintMode() === 'report'
+      ? 'Print settings saved · sale A4 report par print hogi'
+      : 'Print settings saved · sale thermal receipt par print hogi',
+    'success'
+  );
+}
+
+function allowsNegativeStock() {
+  return posSettings.allowNegativeStock === true;
+}
+
+function selectedSalesLayout() {
+  const checked = document.querySelector('input[name="sales-print-layout"]:checked');
+  if (checked && window.PosSalesLayout?.isLayout(checked.value)) return checked.value;
+  return window.PosSalesLayout?.loadLayout?.() || 'sales_tax';
+}
+
+function renderSalesLayoutPreview(layout) {
+  const frame = document.getElementById('sales-layout-preview-frame');
+  if (!frame || !window.PosSalesLayout) return;
+  const html = window.PosSalesLayout.buildInvoiceHtml(
+    window.PosSalesLayout.sampleSale(),
+    layout || selectedSalesLayout(),
+    window.PosReceipt?.resolveReceiptCompany?.(companyProfile)
+  );
+  frame.srcdoc = html;
+}
+
+function fillSalesLayoutSettingsForm() {
+  const wrap = document.getElementById('sales-layout-options');
+  if (!wrap || !window.PosSalesLayout) return;
+  const current = window.PosSalesLayout.loadLayout();
+  wrap.innerHTML = window.PosSalesLayout.LAYOUTS.map((option) => `
+    <label class="sales-layout-card${option.value === current ? ' active' : ''}">
+      <input type="radio" name="sales-print-layout" value="${option.value}" ${option.value === current ? 'checked' : ''} />
+      <span>
+        <b>${option.label}</b>
+        <small>${option.description}</small>
+      </span>
+    </label>
+  `).join('');
+  wrap.querySelectorAll('input[name="sales-print-layout"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      wrap.querySelectorAll('.sales-layout-card').forEach((card) => {
+        card.classList.toggle('active', card.querySelector('input')?.checked);
+      });
+      renderSalesLayoutPreview(input.value);
+      const statusEl = document.getElementById('sales-layout-status');
+      const meta = window.PosSalesLayout.LAYOUTS.find((item) => item.value === input.value);
+      if (statusEl) statusEl.textContent = `Selected format: ${meta?.label || input.value} (save to keep)`;
+    });
+  });
+  const status = document.getElementById('sales-layout-status');
+  if (status) {
+    const meta = window.PosSalesLayout.LAYOUTS.find((item) => item.value === current);
+    status.textContent = `Current format: ${meta?.label || current}`;
+  }
+  renderSalesLayoutPreview(current);
+}
+
+async function saveSalesLayoutSettings() {
+  if (!window.PosSalesLayout) {
+    showToast('Sales layout helper unavailable', 'error');
+    return;
+  }
+  const layout = window.PosSalesLayout.saveLayout(selectedSalesLayout());
+  fillSalesLayoutSettingsForm();
+  const meta = window.PosSalesLayout.LAYOUTS.find((item) => item.value === layout);
+  showToast(`Sales report format saved: ${meta?.label || layout}`, 'success');
+  try {
+    const res = await api.pos.saveSalesPrintLayout(layout);
+    const status = document.getElementById('sales-layout-status');
+    if (res?.success) {
+      if (status) status.textContent = `Saved on this PC and web · ${meta?.label || layout}`;
+    } else if (status) {
+      status.textContent = `Saved on this PC · web sync skipped (${res?.message || 'offline'})`;
+    }
+  } catch (err) {
+    const status = document.getElementById('sales-layout-status');
+    if (status) status.textContent = `Saved on this PC · web sync skipped (${err.message || 'offline'})`;
+  }
+}
+
+async function syncSalesLayoutFromWeb(opts = {}) {
+  const quiet = !!opts.quiet;
+  try {
+    const res = await api.pos.getSalesPrintLayout();
+    const layout = res?.data?.layout;
+    if (res?.success && window.PosSalesLayout?.isLayout(layout)) {
+      window.PosSalesLayout.saveLayout(layout);
+      fillSalesLayoutSettingsForm();
+      if (!quiet) showToast('Sales report format synced from web', 'success');
+      return true;
+    }
+    if (!quiet) showToast(res?.message || 'No web sales layout saved yet — using this PC format', 'info');
+    return false;
+  } catch (err) {
+    if (!quiet) showToast(err.message || 'Could not sync sales layout from web', 'error');
+    return false;
+  }
+}
+
+function fillStockSettingsForm() {
+  const toggle = document.getElementById('settings-allow-negative-stock');
+  if (toggle) toggle.checked = allowsNegativeStock();
+  const status = document.getElementById('stock-settings-status');
+  if (status) {
+    status.textContent = allowsNegativeStock()
+      ? 'Negative stock ON · Sell page zero / negative stock par bhi invoice bana sakti hai'
+      : 'Negative stock OFF · out-of-stock items sell nahi honge';
+  }
+}
+
+function saveStockSettings() {
+  const toggle = document.getElementById('settings-allow-negative-stock');
+  posSettings.allowNegativeStock = !!toggle?.checked;
+  localStorage.setItem('pos_settings', JSON.stringify(posSettings));
+  fillStockSettingsForm();
+  try { renderProducts(); } catch (_) { /* sell grid may not be mounted yet */ }
+  showToast(
+    allowsNegativeStock()
+      ? 'Negative stock allowed on Sell page'
+      : 'Negative stock blocked on Sell page',
+    'success'
+  );
 }
 
 function tokenPreviewFromForm() {
@@ -752,6 +920,24 @@ function previewCustomerToken() {
 }
 
 document.getElementById('btn-save-settings').addEventListener('click', saveLocalSettings);
+document.querySelectorAll('input[name="sale-print-mode"]').forEach((input) => {
+  input.addEventListener('change', () => {
+    document.querySelectorAll('.sale-print-mode-card').forEach((card) => {
+      card.classList.toggle('active', !!card.querySelector('input')?.checked);
+    });
+    const previewMode = input.value === 'report' ? 'report' : 'receipt';
+    const help = document.getElementById('settings-auto-print-help');
+    if (help) {
+      help.textContent = previewMode === 'report'
+        ? 'Checkout ke baad A4 report/invoice print hogi.'
+        : 'Checkout ke baad thermal customer receipt print hogi.';
+    }
+  });
+});
+document.getElementById('btn-save-stock-settings')?.addEventListener('click', saveStockSettings);
+document.getElementById('btn-save-sales-layout')?.addEventListener('click', () => { void saveSalesLayoutSettings(); });
+document.getElementById('btn-preview-sales-layout')?.addEventListener('click', () => { renderSalesLayoutPreview(selectedSalesLayout()); });
+document.getElementById('btn-sync-sales-layout')?.addEventListener('click', () => { void syncSalesLayoutFromWeb({ quiet: false }); });
 document.getElementById('btn-save-receipt-settings')?.addEventListener('click', saveReceiptSettings);
 document.getElementById('btn-sync-receipt-settings')?.addEventListener('click', () => {
   void syncReceiptSettingsFromWeb({ quiet: false });
@@ -1095,6 +1281,7 @@ document.getElementById('btn-backup-restore-file')?.addEventListener('click', ()
 async function boot() {
   window.__bootSteps.push('boot start');
   try { loadLocalSettings(); } catch (e) { window.__bootSteps.push('loadLocalSettings err: ' + e.message); }
+  try { startAutoPushScheduler(); } catch (e) { window.__bootSteps.push('startAutoPushScheduler err: ' + e.message); }
 
   await setupRestaurantUi();
   await setupOpticalUi();
@@ -1124,6 +1311,7 @@ async function boot() {
   window.__bootSteps.push('getProfile done: ' + profRes?.success);
   if (profRes?.success) {
     companyProfile = profRes.data;
+    window.__posCompanyProfile = companyProfile;
     applyCompanyBranding(companyProfile);
   }
 
@@ -1638,6 +1826,11 @@ function setupTabs() {
         try { setupSettingsNav(); } catch (e) { console.warn('setupSettingsNav', e); }
         try { showSettingsSection('printing'); } catch (e) { console.warn('showSettingsSection', e); }
         try { fillReceiptSettingsForm(); } catch (e) { console.warn('fillReceiptSettingsForm not defined', e); }
+        try { fillPrintModeSettingsForm(); } catch (e) { console.warn('fillPrintModeSettingsForm not defined', e); }
+        try { fillStockSettingsForm(); } catch (e) { console.warn('fillStockSettingsForm not defined', e); }
+        try { fillAutoSyncSettingsForm(); } catch (e) { console.warn('fillAutoSyncSettingsForm not defined', e); }
+        try { fillSalesLayoutSettingsForm(); } catch (e) { console.warn('fillSalesLayoutSettingsForm not defined', e); }
+        try { void syncSalesLayoutFromWeb({ quiet: true }); } catch (e) { console.warn('syncSalesLayoutFromWeb', e); }
         try { void loadInvoiceSerialSettings(); } catch (e) { console.warn('loadInvoiceSerialSettings not defined', e); }
         try {
           if (isRestaurantPos) void loadRestaurantTokenSettings();
@@ -1732,16 +1925,21 @@ async function updateOfflineCount() {
   }
 }
 
-async function runPushToCloud({ retryFailed = false } = {}) {
+async function runPushToCloud({ retryFailed = false, quiet = false } = {}) {
+  if (cloudSyncBusy) {
+    if (!quiet) showToast('Sync already running', 'info');
+    return false;
+  }
+  cloudSyncBusy = true;
   const overlay = document.getElementById('sync-overlay');
   const msg = document.getElementById('sync-overlay-msg');
   const btnPush = document.getElementById('btn-push-to-cloud');
   const btnRetry = document.getElementById('btn-retry-failed-sync');
   if (btnPush) btnPush.disabled = true;
   if (btnRetry) btnRetry.disabled = true;
-  if (overlay) overlay.classList.add('show');
-  setCloudSyncMsg(retryFailed ? 'Retrying failed uploads…' : 'Pushing local records to cloud…');
-  appendCloudSyncLog(retryFailed ? 'Retry failed started' : 'Push to Cloud started');
+  if (!quiet && overlay) overlay.classList.add('show');
+  setCloudSyncMsg(retryFailed ? 'Retrying failed uploads…' : (quiet ? 'Auto pushing local records to cloud…' : 'Pushing local records to cloud…'));
+  appendCloudSyncLog(retryFailed ? 'Retry failed started' : (quiet ? 'Auto Push to Cloud started' : 'Push to Cloud started'));
 
   try {
     if (msg) msg.textContent = 'Uploading pending sales & returns…';
@@ -1772,10 +1970,10 @@ async function runPushToCloud({ retryFailed = false } = {}) {
 
     if (catalogPush?.offline || catalogPush?.code === 'OFFLINE' || salesResult?.offline) {
       const offlineMsg = catalogPush?.message || salesResult?.message || 'Cannot reach the API server.';
-      showToast(offlineMsg, 'error');
+      if (!quiet) showToast(offlineMsg, 'error');
       setCloudSyncMsg(offlineMsg);
       appendCloudSyncLog(offlineMsg, 'error');
-      return;
+      return false;
     }
 
     const saleResults = Array.isArray(salesResult?.data?.sales?.data) ? salesResult.data.sales.data : [];
@@ -1796,15 +1994,17 @@ async function runPushToCloud({ retryFailed = false } = {}) {
 
     if (catalogPush && catalogPush.success === false) {
       const failMsg = catalogPush.message || 'Catalog / stock push failed';
-      showToast(failMsg, 'error');
+      if (!quiet) showToast(failMsg, 'error');
       setCloudSyncMsg(failMsg);
       appendCloudSyncLog(failMsg, 'error');
-      return;
+      return false;
     }
 
     const summary = `Push done · sales ${saleOk}/${saleResults.length || 0}, returns ${retOk}/${returnResults.length || 0}, catalog ${catPushed}, stock ${stockPushed}, accounts ${accPushed}${saleFail || retFail || accFailed || stockFailed ? ` · failed ${saleFail + retFail + accFailed + stockFailed}` : ''}`;
     localStorage.setItem('pos_last_push_at', new Date().toISOString());
-    showToast(summary, saleFail || retFail || accFailed ? 'error' : 'success');
+    if (!quiet || saleFail || retFail || accFailed) {
+      showToast(summary, saleFail || retFail || accFailed ? 'error' : 'success');
+    }
     setCloudSyncMsg(summary);
     appendCloudSyncLog(summary, saleFail || retFail || accFailed ? 'error' : 'success');
 
@@ -1827,11 +2027,14 @@ async function runPushToCloud({ retryFailed = false } = {}) {
         && document.getElementById('tab-suppliers')?.classList.contains('active')) {
       try { await window.PosSuppliers.load(); } catch (_) { /* ignore */ }
     }
+    return !(saleFail || retFail || accFailed || stockFailed);
   } catch (err) {
-    showToast(err.message || 'Push failed', 'error');
+    if (!quiet) showToast(err.message || 'Push failed', 'error');
     setCloudSyncMsg(err.message || 'Push failed');
     appendCloudSyncLog(err.message || 'Push failed', 'error');
+    return false;
   } finally {
+    cloudSyncBusy = false;
     if (overlay) overlay.classList.remove('show');
     if (btnPush) btnPush.disabled = false;
     if (btnRetry) btnRetry.disabled = false;
@@ -1840,6 +2043,11 @@ async function runPushToCloud({ retryFailed = false } = {}) {
 }
 
 async function runGetFromCloud() {
+  if (cloudSyncBusy) {
+    showToast('Sync already running', 'info');
+    return;
+  }
+  cloudSyncBusy = true;
   const overlay = document.getElementById('sync-overlay');
   const msg = document.getElementById('sync-overlay-msg');
   const btnGet = document.getElementById('btn-get-from-cloud');
@@ -1923,10 +2131,69 @@ async function runGetFromCloud() {
     setCloudSyncMsg(err.message || 'Get failed');
     appendCloudSyncLog(err.message || 'Get failed', 'error');
   } finally {
+    cloudSyncBusy = false;
     if (overlay) overlay.classList.remove('show');
     if (btnGet) btnGet.disabled = false;
     await updateOfflineCount();
   }
+}
+
+function fillAutoSyncSettingsForm() {
+  const toggle = document.getElementById('settings-enable-auto-sync');
+  if (toggle) toggle.checked = posSettings.enableAutoSync === true;
+  const status = document.getElementById('auto-sync-status');
+  if (!status) return;
+  if (posSettings.enableAutoSync === true) {
+    const next = autoPushNextAt ? new Date(autoPushNextAt).toLocaleTimeString() : '1 hour';
+    status.textContent = `Auto sync ON · next Push to Cloud around ${next}`;
+  } else {
+    status.textContent = 'Auto sync OFF';
+  }
+}
+
+function stopAutoPushScheduler() {
+  if (autoPushTimer) {
+    clearInterval(autoPushTimer);
+    autoPushTimer = null;
+  }
+  autoPushNextAt = 0;
+  window.__autoPushNextAt = 0;
+  window.__autoPushIntervalMs = null;
+}
+
+function startAutoPushScheduler() {
+  stopAutoPushScheduler();
+  if (posSettings.enableAutoSync !== true) {
+    fillAutoSyncSettingsForm();
+    return;
+  }
+  autoPushNextAt = Date.now() + AUTO_PUSH_INTERVAL_MS;
+  autoPushTimer = setInterval(() => {
+    autoPushNextAt = Date.now() + AUTO_PUSH_INTERVAL_MS;
+    fillAutoSyncSettingsForm();
+    void runAutoPushToCloud();
+  }, AUTO_PUSH_INTERVAL_MS);
+  window.__autoPushIntervalMs = AUTO_PUSH_INTERVAL_MS;
+  window.__autoPushNextAt = autoPushNextAt;
+  fillAutoSyncSettingsForm();
+  appendCloudSyncLog('Auto sync ON');
+}
+
+async function runAutoPushToCloud() {
+  if (posSettings.enableAutoSync !== true) return;
+  if (cloudSyncBusy) {
+    appendCloudSyncLog('Auto push skipped · sync already running');
+    return;
+  }
+  await runPushToCloud({ quiet: true });
+}
+
+function saveAutoSyncSettings() {
+  const toggle = document.getElementById('settings-enable-auto-sync');
+  posSettings.enableAutoSync = !!toggle?.checked;
+  localStorage.setItem('pos_settings', JSON.stringify(posSettings));
+  startAutoPushScheduler();
+  showToast(posSettings.enableAutoSync ? 'Auto sync ON' : 'Auto sync OFF', 'success');
 }
 
 window.runPushToCloud = runPushToCloud;
@@ -1941,6 +2208,8 @@ window.runPushToCloud = runPushToCloud;
   document.getElementById('btn-retry-failed-sync')?.addEventListener('click', () => {
     void runPushToCloud({ retryFailed: true });
   });
+  document.getElementById('btn-save-auto-sync')?.addEventListener('click', saveAutoSyncSettings);
+  document.getElementById('settings-enable-auto-sync')?.addEventListener('change', saveAutoSyncSettings);
 })();
 
 
@@ -2899,6 +3168,7 @@ function maxSellable(p) {
   if (isMenuItem(p) || p?.trackInventory === false) {
     return 999999;
   }
+  if (allowsNegativeStock()) return 999999;
   const avail = Number(p.availableStock ?? p.currentStock ?? 0) || 0;
   if (uom.salesFactor <= 0) return 0;
   return normalizeCartQty(Math.max(0, avail / uom.salesFactor));
@@ -3006,7 +3276,7 @@ function promptProductQty(p, mode = 'add') {
       <p style="margin:0 0 12px;color:#64748b;font-size:13px;">${p.name || ''}</p>
       <p style="margin:0 0 12px;color:#94a3b8;font-size:12px;">
         Price ${pkr(Number(p.sellingPrice || p.price || 0))} / ${uom.salesUnit}
-        · Available ${formatSellQty(maxQty, uom.salesUnit)}
+        · Available ${formatSellQty(allowsNegativeStock() ? (Number(p.availableStock ?? p.currentStock ?? 0) || 0) : maxQty, uom.salesUnit)}${allowsNegativeStock() ? ' · negative stock allowed' : ''}
       </p>
       <div style="display:flex;gap:8px;margin-bottom:12px;">
         <input id="pos-qty-input" type="number" min="0.001" step="0.001" inputmode="decimal"
@@ -3055,7 +3325,9 @@ function promptProductQty(p, mode = 'add') {
     const ok = commitProductQtyToCart(p, parseFloat(input.value), mode);
     if (ok) close();
     else {
-      errEl.textContent = `Enter a valid qty in ${uom.salesUnit} (max ${formatSellQty(maxQty, uom.salesUnit)})`;
+      errEl.textContent = allowsNegativeStock()
+        ? `Enter a valid qty in ${uom.salesUnit}`
+        : `Enter a valid qty in ${uom.salesUnit} (max ${formatSellQty(maxQty, uom.salesUnit)})`;
       errEl.style.display = 'block';
     }
   };
@@ -3979,7 +4251,12 @@ async function submitCompleteSale() {
         const baseQty = cartItem.baseQuantity != null
           ? Number(cartItem.baseQuantity)
           : (Number(cartItem.quantity) || 0) * factor;
-        product.currentStock = Math.max(0, (product.currentStock || 0) - baseQty);
+        const nextStock = (Number(product.currentStock) || 0) - baseQty;
+        product.currentStock = allowsNegativeStock() ? nextStock : Math.max(0, nextStock);
+        if (product.availableStock != null) {
+          const nextAvail = (Number(product.availableStock) || 0) - baseQty;
+          product.availableStock = allowsNegativeStock() ? nextAvail : Math.max(0, nextAvail);
+        }
         try {
           await window.bisonDesktop.catalog.saveProduct(product);
         } catch (err) {
@@ -4103,9 +4380,79 @@ function updateReceiptTokenBanner(tokenNumber) {
   }
 }
 
+function saleInvoicePayload(sale) {
+  return Object.assign({}, sale, {
+    subtotal: sale.subtotal ?? calculateTotalsFor(sale),
+    grandTotal: sale.totalAmount || sale.grandTotal || calculateTotalsFor(sale),
+    paidAmount: sale.paidAmount || 0,
+    changeAmount: sale.changeAmount || 0,
+  });
+}
+
+function buildSaleReportHtml(sale) {
+  if (!window.PosSalesLayout?.buildInvoiceHtml) return '';
+  return window.PosSalesLayout.buildInvoiceHtml(
+    saleInvoicePayload(sale),
+    window.PosSalesLayout.loadLayout(),
+    salePrintBranding()
+  );
+}
+
+async function printA4Html(html, title) {
+  if (!html) {
+    showToast('Report format unavailable', 'error');
+    return false;
+  }
+  if (window.bisonDesktop?.print?.a4Html) {
+    try {
+      const res = await window.bisonDesktop.print.a4Html(html);
+      if (res?.ok) return true;
+      if (/cancel/i.test(String(res?.error || ''))) return false;
+      console.warn('[POS] A4 print IPC failed', res?.error);
+    } catch (err) {
+      console.warn('[POS] A4 print IPC error', err);
+    }
+  }
+  const w = window.open('', '_blank', 'width=900,height=720');
+  if (!w) {
+    showToast('Popup blocked. Please allow popups for this app.', 'error');
+    return false;
+  }
+  w.document.write(html);
+  w.document.close();
+  w.document.title = title || 'A4 Report';
+  w.focus();
+  w.print();
+  return true;
+}
+
+async function printSaleA4Report(sale) {
+  return printA4Html(buildSaleReportHtml(sale), 'Invoice ' + (sale?.invoiceNumber || sale?.id || ''));
+}
+
+function updateReceiptPrintUi() {
+  const modalBox = document.querySelector('#modal-receipt .receipt-modal-box');
+  const paper = document.getElementById('receipt-paper-box');
+  const printBtn = document.getElementById('btn-receipt-print');
+  const reportMode = salePrintMode() === 'report';
+  modalBox?.classList.toggle('a4-preview', reportMode);
+  paper?.classList.toggle('a4-preview', reportMode);
+  if (printBtn) printBtn.textContent = reportMode ? 'Print Report' : 'Print Receipt';
+}
+
 function renderReceipt() {
   const box = document.getElementById('receipt-paper-box');
   if (!lastSale) return;
+  updateReceiptPrintUi();
+  if (salePrintMode() === 'report') {
+    const html = buildSaleReportHtml(lastSale);
+    if (html) {
+      box.innerHTML = '<iframe title="A4 sale report preview"></iframe>';
+      const frame = box.querySelector('iframe');
+      if (frame) frame.srcdoc = html;
+      return;
+    }
+  }
   try {
     const tpl = window.PosReceipt
       ? window.PosReceipt.loadReceiptTemplate()
@@ -4114,13 +4461,7 @@ function renderReceipt() {
     const company = window.PosReceipt
       ? window.PosReceipt.resolveReceiptCompany(companyProfile, tpl)
       : (companyProfile || { name: 'BisonTechs POS', email: '', phone: '', address: {} });
-    // Extra fields the builder expects for the totals/paid/change
-    const s = Object.assign({}, lastSale, {
-      subtotal: lastSale.subtotal ?? calculateTotalsFor(lastSale),
-      grandTotal: lastSale.totalAmount || lastSale.grandTotal || calculateTotalsFor(lastSale),
-      paidAmount: lastSale.paidAmount || 0,
-      changeAmount: lastSale.changeAmount || 0,
-    });
+    const s = saleInvoicePayload(lastSale);
     if (window.PosReceipt) {
       const html = window.PosReceipt.buildReceiptHtml(s, company, t);
       // Wrap with proper class for printReceiptNode
@@ -4181,6 +4522,13 @@ document.getElementById('btn-receipt-close').addEventListener('click', () => mod
 document.getElementById('btn-receipt-new-sale').addEventListener('click', () => modalReceipt.style.display = 'none');
 document.getElementById('btn-receipt-print').addEventListener('click', () => {
   try {
+    if (salePrintMode() === 'report') {
+      if (lastSale) void printSaleA4Report(lastSale);
+      setTimeout(() => {
+        modalReceipt.style.display = 'none';
+      }, 1000);
+      return;
+    }
     const receiptBox = document.getElementById('receipt-paper-box');
     const tpl = window.PosReceipt ? window.PosReceipt.loadReceiptTemplate() : { thermalPaperWidthMm: 80 };
     const widthMm = tpl.thermalPaperWidthMm || 80;
@@ -5291,40 +5639,21 @@ async function deleteSale() {
 async function printSaleSlip() {
   const sale = sales.find((s) => String(s.id) === String(salesRegisterOpenId));
   if (!sale) return;
-  const itemsRows = (sale.items || []).map((i) => `
-    <tr><td style="text-align:left">${i.productName || i.name || '—'} (${i.sku || ''})</td>
-      <td style="text-align:right">${formatSellQty(i.quantity || 1, i.unitName || 'Pcs')} x ${saleFmt(i.unitPrice)}</td>
-      <td style="text-align:right">${saleFmt(saleLineTotal(i))}</td></tr>`).join('');
-  const paymentsRows = (sale.payments || []).map((p) => `<tr><td>${p.paymentMethod || '—'}</td><td style="text-align:right">${saleFmt(p.amount || 0)}</td></tr>`).join('');
-  const html = `
-    <!DOCTYPE html><html><head><title>Invoice ${sale.invoiceNumber || sale.orderNumber || sale.id}</title>
-    <style>body{font-family:monospace;font-size:12px;margin:0;padding:20px;width:80mm;}h2{font-size:16px;margin:0 0 4px;}
-    .hdr{border-bottom:1px dashed #ccc;padding-bottom:8px;margin-bottom:12px;}table{width:100%;border-collapse:collapse;margin-bottom:12px;}
-    th,td{border-bottom:1px dashed #eee;padding:2px 4px;}td{text-align:left;}tfoot{font-weight:bold}
-    .bc{text-align:center;padding:8px 0;}
-    @page{size:80mm auto;margin:0;}</style></head>
-    <body>
-      <div class="hdr"><h2>Invoice: ${sale.invoiceNumber || sale.orderNumber || sale.id || '—'}</h2>
-        Date: ${saleDateFormat(sale)} | Cashier: ${saleCashier(sale)} |
-        Customer: ${sale.customerName || sale.customer?.name || 'Walk-in'}</div>
-      <div class="bc">${(() => {
-      try {
-        const pr = window.PosReceipt;
-        if (!pr) return '';
-        return pr.code128BarcodeSvg(pr.receiptBarcodeValue(sale), 320);
-      } catch { return ''; }
-    })()}</div>
-      <table><thead><tr><th>Item</th><th style="text-align:right">Qty x Price</th><th style="text-align:right">Total</th></tr></thead>
-        <tbody>${itemsRows}</tbody>
-        <tfoot><tr><td colspan="2" style="text-align:right">TOTAL</td><td style="text-align:right">${saleFmt(saleTotalOf(sale))}</td></tr></tfoot></table>
-      <table><thead><tr><th>Payment method</th><th style="text-align:right">Amount</th></tr></thead>
-        <tbody>${paymentsRows || '<tr><td colspan="2">—</td></tr>'}</tbody></table>
-    </body></html>`;
-  const w = window.open('', '_blank', 'width=380,height=600');
-  w.document.write(html);
-  w.document.close();
-  w.focus();
-  w.print();
+  if (salePrintMode() === 'receipt') {
+    lastSale = buildLastSaleFromRecord(sale, {
+      customerName: sale.customerName,
+      cashierName: sale.cashierName,
+    });
+    renderReceipt();
+    const receiptBox = document.getElementById('receipt-paper-box');
+    const tpl = window.PosReceipt ? window.PosReceipt.loadReceiptTemplate() : { thermalPaperWidthMm: 80 };
+    const widthMm = tpl.thermalPaperWidthMm || 80;
+    if (window.PosReceipt && typeof window.PosReceipt.printReceiptNode === 'function') {
+      window.PosReceipt.printReceiptNode(receiptBox, widthMm);
+      return;
+    }
+  }
+  void printSaleA4Report(sale);
 }
 
 async function exportSalePdf() {
@@ -5338,47 +5667,12 @@ function salesReportRows() {
 }
 
 function buildSalesReportHtml(rows, range) {
+  if (window.PosSalesLayout?.buildReportHtml) {
+    return window.PosSalesLayout.buildReportHtml(rows, range, undefined, window.PosReceipt?.resolveReceiptCompany?.(companyProfile));
+  }
   const fromLabel = range.from || 'earliest';
   const toLabel = range.to || 'now';
-  const rowsHtml = rows.map((s) => `
-    <tr>
-      <td>${s.invoiceNumber || s.orderNumber || s.id || '—'}</td>
-      <td>${saleDateFormat(s)}</td>
-      <td>${s.customerName || s.customer?.name || 'Walk-in'}</td>
-      <td>${saleItemsSummary(s)}</td>
-      <td class="tright">${saleQtyTotal(s)}</td>
-      <td class="tright">${saleFmt(saleDiscountOf(s))}</td>
-      <td class="tright">${saleFmt(saleTaxOf(s))}</td>
-      <td class="tright">${saleFmt(saleTotalOf(s))}</td>
-      <td class="tright">${saleFmt(saleProfitOf(s))}</td>
-      <td>${salePayLabel(s)}</td>
-      <td>${saleCashier(s)}</td>
-    </tr>`).join('');
-  const grand = rows.reduce((sum, s) => sum + saleTotalOf(s), 0);
-  const profit = rows.reduce((sum, s) => sum + saleProfitOf(s), 0);
-  const credit = rows.filter(saleIsCredit).reduce((sum, s) => sum + saleTotalOf(s), 0);
-  return `
-    <!DOCTYPE html><html><head><title>Sales Report</title>
-    <style>body{font-family:Arial,sans-serif;font-size:11px;margin:0;padding:24px;}
-    h2{margin:0 0 4px;font-size:18px;} .meta{color:#555;margin-bottom:16px;font-size:12px;}
-    table{width:100%;border-collapse:collapse;} th,td{border:1px solid #ddd;padding:5px 6px;text-align:left;}
-    th{background:#f2f2f2;} .tright{text-align:right;} .tfoot{font-weight:bold;background:#fafafa;}
-    @page{size:A4 landscape;margin:12mm;}</style></head>
-    <body>
-      <h2>POS Sales Report</h2>
-      <div class="meta">Date range: ${fromLabel} to ${toLabel}<br/>
-        Sales: ${rows.length} &nbsp;|&nbsp; Cashiers: ${new Set(rows.map(saleCashier)).size} &nbsp;|&nbsp; Generated: ${new Date().toLocaleString()}</div>
-      <table><thead><tr>
-        <th>Invoice</th><th>Date</th><th>Customer</th><th>Items</th><th class="tright">Qty</th>
-        <th class="tright">Discount</th><th class="tright">Tax</th><th class="tright">Total</th>
-        <th class="tright">Profit</th><th>Payment</th><th>Cashier</th>
-      </tr></thead>
-        <tbody>${rowsHtml || '<tr><td colspan="11" style="text-align:center;color:#999;">No sales in this date range</td></tr>'}</tbody>
-        <tfoot>
-          <tr class="tfoot"><td colspan="7" class="tright">GRAND TOTAL</td><td class="tright">${saleFmt(grand)}</td><td class="tright">${saleFmt(profit)}</td><td colspan="2"></td></tr>
-          <tr class="tfoot"><td colspan="7" class="tright">Credit sales</td><td class="tright">${saleFmt(credit)}</td><td colspan="3"></td></tr>
-        </tfoot></table>
-    </body></html>`;
+  return `<!DOCTYPE html><html><body><h2>POS Sales Report</h2><p>${fromLabel} to ${toLabel}</p><p>${rows.length} sale(s)</p></body></html>`;
 }
 
 function openReportWindow(html, title) {
@@ -5407,8 +5701,7 @@ async function printSalesReport() {
   }
   showToast(`Preparing report for ${rows.length} sale(s)...`, 'info');
   try {
-    const w = openReportWindow(buildSalesReportHtml(rows, currentSalesReportRange()), 'Sales Report');
-    if (w) setTimeout(() => { try { w.print(); } catch (e) { console.error(e); } }, 250);
+    await printA4Html(buildSalesReportHtml(rows, currentSalesReportRange()), 'Sales Report');
   } catch (err) {
     console.error('[POS] print error', err);
     showToast('Could not open print window: ' + err.message, 'error');
@@ -5423,9 +5716,8 @@ async function exportSalesReportPdf() {
   }
   showToast(`Preparing PDF for ${rows.length} sale(s)...`, 'info');
   try {
-    // Electron routes the print dialog and lets the user "Save as PDF".
-    const w = openReportWindow(buildSalesReportHtml(rows, currentSalesReportRange()), 'Sales Report');
-    if (w) setTimeout(() => { try { w.print(); } catch (e) { console.error(e); } }, 250);
+    // Electron print dialog lets the user print or Save as PDF on A4.
+    await printA4Html(buildSalesReportHtml(rows, currentSalesReportRange()), 'Sales Report');
   } catch (err) {
     console.error('[POS] pdf error', err);
     showToast('Could not open PDF window: ' + err.message, 'error');

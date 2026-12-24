@@ -29,6 +29,7 @@ const ALLOWED_CHANNELS = new Set([
   'codes:qrSvg',
   'print:showDialog',
   'print:thermalReceipt',
+  'print:a4Html',
   'pos:listTerminals',
   'pos:getCurrentShift',
   'pos:getActiveShift',
@@ -82,6 +83,8 @@ const ALLOWED_CHANNELS = new Set([
   'pos:getNextCustomerNumber',
   'pos:getCustomerCreditInfo',
   'pos:getReceiptSettings',
+  'pos:getSalesPrintLayout',
+  'pos:saveSalesPrintLayout',
   'pos:getInvoiceSerial',
   'pos:saveInvoiceSerial',
   'pos:renumberEmptyInvoices',
@@ -313,6 +316,8 @@ contextBridge.exposeInMainWorld('bisonDesktop', {
     getNextCustomerNumber: () => invoke('pos:getNextCustomerNumber'),
     getCustomerCreditInfo: (customerId) => invoke('pos:getCustomerCreditInfo', customerId),
     getReceiptSettings: () => invoke('pos:getReceiptSettings'),
+    getSalesPrintLayout: () => invoke('pos:getSalesPrintLayout'),
+    saveSalesPrintLayout: (layout) => invoke('pos:saveSalesPrintLayout', layout),
     getInvoiceSerial: () => invoke('pos:getInvoiceSerial'),
     saveInvoiceSerial: (payload) => invoke('pos:saveInvoiceSerial', payload),
     renumberEmptyInvoices: () => invoke('pos:renumberEmptyInvoices'),
@@ -433,5 +438,6 @@ contextBridge.exposeInMainWorld('bisonDesktop', {
     showDialog: (options) => invoke('print:showDialog', options),
     /** HTML receipt → mono bitmap → thermal print (solid black like printer self-test). */
     thermalReceipt: (html, widthMm) => invoke('print:thermalReceipt', { html, widthMm }),
+    a4Html: (html) => invoke('print:a4Html', { html }),
   },
 });

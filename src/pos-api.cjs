@@ -349,6 +349,14 @@ function getReceiptSettings(token) {
   return request(token, 'GET', '/api/pos/receipt-settings');
 }
 
+function getSalesPrintLayout(token) {
+  return request(token, 'GET', '/api/pdf-report-settings/sales-layout');
+}
+
+function saveSalesPrintLayout(token, layout) {
+  return request(token, 'PUT', '/api/pdf-report-settings/sales-layout', { layout });
+}
+
 function pullMasterData(token, cursor, limit) {
   const qs = new URLSearchParams();
   if (cursor) qs.set('cursor', cursor);
@@ -545,6 +553,8 @@ module.exports = {
   getCustomerCreditInfo,
   listLocations,
   getReceiptSettings,
+  getSalesPrintLayout,
+  saveSalesPrintLayout,
   pullMasterData,
   pushMasterData,
   publishMasterData,
