@@ -21,7 +21,8 @@
 .rpt-page .btn-nav-action.ghost,
 .ret-card .btn-nav-action.ghost,
 .cust-modal .btn-nav-action.ghost,
-.sales-page .btn-nav-action.ghost {
+.sales-page .btn-nav-action.ghost,
+.price-list-page .btn-nav-action.ghost {
   background: #fff;
   color: var(--brand);
   border: 1px solid var(--line);
@@ -31,7 +32,15 @@
 .rpt-page .btn-nav-action.ghost:hover,
 .ret-card .btn-nav-action.ghost:hover,
 .cust-modal .btn-nav-action.ghost:hover,
-.sales-page .btn-nav-action.ghost:hover { border-color: var(--brand); background: #f5f9ff; }
+.sales-page .btn-nav-action.ghost:hover,
+.price-list-page .btn-nav-action.ghost:hover { border-color: var(--brand); background: #f5f9ff; }
+.sales-page [data-whatsapp-action],
+.price-list-page [data-whatsapp-action],
+.sale-detail-actions [data-whatsapp-action] {
+  background: #128C7E !important;
+  color: #fff !important;
+  border-color: #128C7E !important;
+}
 .mod-head .btn-nav-action:not(.ghost):not(.danger),
 .cust-page .btn-nav-action:not(.ghost):not(.danger),
 .rpt-page .btn-nav-action:not(.ghost):not(.danger),

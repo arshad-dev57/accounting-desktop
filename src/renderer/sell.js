@@ -59,6 +59,7 @@ function restaurantOrderTypeLabel(type) {
   return 'Dine in';
 }
 
+window.showToast = showToast;
 function showToast(message, type = 'info') {
   console.log('[POS]', message);
   try {
@@ -170,7 +171,9 @@ let posSettings = {
   loyaltyEnabled: true,
   allowNegativeStock: false,
   enableAutoSync: false,
+  enableWhatsApp: false,
 };
+window.posSettings = posSettings;
 
 const AUTO_PUSH_INTERVAL_MS = 60 * 60 * 1000;
 let autoPushTimer = null;
@@ -374,12 +377,14 @@ function loadLocalSettings() {
   } catch (e) {
     console.warn('[POS Settings] Load failed', e);
   }
+  window.posSettings = posSettings;
 
   // Wire to Settings form (scanner/terminal stay on by default; UI removed)
   const thermal = document.getElementById('settings-enable-thermal');
   if (thermal) thermal.checked = !!posSettings.autoPrintOnSale;
   fillPrintModeSettingsForm();
   fillAutoSyncSettingsForm();
+  try { window.PosWhatsApp?.fillSettingsForm?.(); } catch (_) { /* ignore */ }
   fillStockSettingsForm();
   fillSalesLayoutSettingsForm();
   fillReceiptSettingsForm();
@@ -1819,6 +1824,7 @@ function setupTabs() {
 
       if (targetTab === 'reports') { try { loadReportsTab(); } catch (e) { console.warn('loadReportsTab not defined', e); } }
       if (targetTab === 'sales') { try { loadSalesRegister(); } catch (e) { console.warn('loadSalesRegister not defined', e); } }
+      if (targetTab === 'price-list') { try { window.PosPriceList?.load?.(); } catch (e) { console.warn('PosPriceList load', e); } }
       if (targetTab === 'held') { try { loadHeldSales(); } catch (e) { console.warn('loadHeldSales not defined', e); } }
       if (targetTab === 'categories') { try { loadLocalCatalog(); } catch (e) { console.warn('loadLocalCatalog not defined', e); } }
       if (targetTab === 'products') { try { loadLocalProducts(); } catch (e) { console.warn('loadLocalProducts not defined', e); } }
@@ -1829,6 +1835,7 @@ function setupTabs() {
         try { fillPrintModeSettingsForm(); } catch (e) { console.warn('fillPrintModeSettingsForm not defined', e); }
         try { fillStockSettingsForm(); } catch (e) { console.warn('fillStockSettingsForm not defined', e); }
         try { fillAutoSyncSettingsForm(); } catch (e) { console.warn('fillAutoSyncSettingsForm not defined', e); }
+        try { window.PosWhatsApp?.fillSettingsForm?.(); } catch (e) { console.warn('fillWhatsAppSettingsForm', e); }
         try { fillSalesLayoutSettingsForm(); } catch (e) { console.warn('fillSalesLayoutSettingsForm not defined', e); }
         try { void syncSalesLayoutFromWeb({ quiet: true }); } catch (e) { console.warn('syncSalesLayoutFromWeb', e); }
         try { void loadInvoiceSerialSettings(); } catch (e) { console.warn('loadInvoiceSerialSettings not defined', e); }
@@ -4398,6 +4405,7 @@ function buildSaleReportHtml(sale) {
   );
 }
 
+window.printA4Html = printA4Html;
 async function printA4Html(html, title) {
   if (!html) {
     showToast('Report format unavailable', 'error');
@@ -5409,6 +5417,7 @@ function saleIsCredit(sale) {
 // ─── Sales register filter state & helpers ────────────────────────────────────
 let sales = [];
 let salesFilter = { search: '', from: '', to: '' };
+let salesSelectedIds = new Set();
 let salesRegisterOpenId = null;
 let salesRegisterPage = 1;
 let salesRegisterPageSize = 25;
@@ -5477,15 +5486,24 @@ function renderSalesTable(list) {
   const start = (salesRegisterPage - 1) * salesRegisterPageSize;
   const pageRows = list.slice(start, start + salesRegisterPageSize);
 
+  const allFilteredSelected = list.length > 0 && list.every((s) => salesSelectedIds.has(String(s.id)));
+  const selectAll = document.getElementById('sales-select-all');
+  if (selectAll) selectAll.checked = allFilteredSelected;
+  const selectedCount = document.getElementById('sales-selected-count');
+  if (selectedCount) selectedCount.textContent = String(salesSelectedIds.size);
+
   listWrap.innerHTML = pageRows.length
     ? `<table class="sales-register-table"><thead><tr>
+        <th style="width:36px;"><input type="checkbox" id="sales-select-page" ${pageRows.every((s) => salesSelectedIds.has(String(s.id))) ? 'checked' : ''} /></th>
         <th>Invoice</th><th>Date</th><th>Customer</th><th>Items</th>
         <th class="num">Qty</th><th class="num">Discount</th><th class="num">Tax</th>
         <th class="num">Total</th><th class="num">Est. profit</th><th>Payment</th>
       </tr></thead><tbody>${pageRows
       .map((s) => {
         const profit = saleProfitOf(s);
+        const id = String(s.id);
         return `<tr data-sale-id="${s.id}">
+        <td><input type="checkbox" class="sales-row-check" data-id="${id}" ${salesSelectedIds.has(id) ? 'checked' : ''} /></td>
         <td><a class="sales-inv-link" href="#">${s.invoiceNumber || s.orderNumber || s.id || '—'}</a></td>
         <td>${saleDateFormat(s)}</td>
         <td>${s.customerName || s.customer?.name || 'Walk-in'}</td>
@@ -5501,7 +5519,7 @@ function renderSalesTable(list) {
       .join('')}
     </tbody>
     <tfoot><tr>
-      <td colspan="4"><b>Page total</b></td>
+      <td colspan="5"><b>Page total</b></td>
       <td class="num">${pageRows.reduce((n, s) => n + saleQtyTotal(s), 0)}</td>
       <td class="num">${saleFmt(pageRows.reduce((n, s) => n + saleDiscountOf(s), 0))}</td>
       <td class="num">${saleFmt(pageRows.reduce((n, s) => n + saleTaxOf(s), 0))}</td>
@@ -5510,7 +5528,7 @@ function renderSalesTable(list) {
       <td></td>
     </tr>
     <tr class="sales-foot-grand">
-      <td colspan="4"><b>Grand total (${total})</b></td>
+      <td colspan="5"><b>Grand total (${total})</b></td>
       <td class="num">${list.reduce((n, s) => n + saleQtyTotal(s), 0)}</td>
       <td class="num">${saleFmt(list.reduce((n, s) => n + saleDiscountOf(s), 0))}</td>
       <td class="num">${saleFmt(list.reduce((n, s) => n + saleTaxOf(s), 0))}</td>
@@ -5539,8 +5557,47 @@ function renderSalesTable(list) {
     });
   }
 
+  listWrap.querySelectorAll('.sales-row-check').forEach((box) => {
+    box.addEventListener('click', (e) => e.stopPropagation());
+    box.addEventListener('change', () => {
+      const id = String(box.getAttribute('data-id') || '');
+      if (box.checked) salesSelectedIds.add(id);
+      else salesSelectedIds.delete(id);
+      renderSalesTable(list);
+    });
+  });
+  document.getElementById('sales-select-page')?.addEventListener('click', (e) => e.stopPropagation());
+  document.getElementById('sales-select-page')?.addEventListener('change', (e) => {
+    pageRows.forEach((s) => {
+      const id = String(s.id);
+      if (e.target.checked) salesSelectedIds.add(id);
+      else salesSelectedIds.delete(id);
+    });
+    renderSalesTable(list);
+  });
+
   listWrap.querySelectorAll('tr[data-sale-id]').forEach((row) => {
     row.addEventListener('click', () => openSaleDetail(row.dataset.saleId));
+  });
+  try { window.PosWhatsApp?.applyVisibility?.(); } catch (_) { /* ignore */ }
+}
+
+function selectedSalesRows() {
+  return sales.filter((s) => salesSelectedIds.has(String(s.id)));
+}
+
+function shareSalesOnWhatsApp(rows) {
+  const list = Array.isArray(rows) ? rows : selectedSalesRows();
+  if (!list.length) {
+    showToast('Select sales first', 'error');
+    return;
+  }
+  const first = list[0] || {};
+  window.PosWhatsApp?.openShare?.({
+    title: list.length === 1 ? 'Send sale on WhatsApp' : 'Send sales on WhatsApp',
+    phone: first.customerPhone || first.customer?.phone || '',
+    message: window.PosWhatsApp?.saleMessage?.(list) || '',
+    note: 'WhatsApp chat will open with the selected sale details.',
   });
 }
 
@@ -7076,6 +7133,16 @@ document.getElementById('sales-page-size')?.addEventListener('change', (e) => {
 });
 document.getElementById('btn-sales-print')?.addEventListener('click', () => printSalesReport());
 document.getElementById('btn-sales-pdf')?.addEventListener('click', () => exportSalesReportPdf());
+document.getElementById('sales-select-all')?.addEventListener('change', (e) => {
+  const visible = sales.filter(saleMatchesFilter);
+  visible.forEach((s) => {
+    const id = String(s.id);
+    if (e.target.checked) salesSelectedIds.add(id);
+    else salesSelectedIds.delete(id);
+  });
+  renderSalesTable(visible);
+});
+document.getElementById('btn-sales-whatsapp')?.addEventListener('click', () => shareSalesOnWhatsApp());
 
 function exportSalesRegisterCsv() {
   const rows = sales.filter(saleMatchesFilter);
@@ -7128,6 +7195,11 @@ document.getElementById('btn-sales-delete-all')?.addEventListener('click', async
 });
 document.getElementById('btn-detail-print')?.addEventListener('click', () => printSaleSlip());
 document.getElementById('btn-detail-pdf')?.addEventListener('click', () => exportSalePdf());
+document.getElementById('btn-detail-whatsapp')?.addEventListener('click', () => {
+  const sale = sales.find((s) => String(s.id) === String(salesRegisterOpenId));
+  if (!sale) return;
+  shareSalesOnWhatsApp([sale]);
+});
 document.getElementById('btn-detail-delete')?.addEventListener('click', async () => deleteSale());
 document.getElementById('sale-detail-close')?.addEventListener('click', closeSaleDetail);
 document.getElementById('sale-detail-modal')?.addEventListener('click', (e) => {

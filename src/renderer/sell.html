@@ -262,6 +262,66 @@
         font-size: 10px;
         font-weight: 700;
       }
+      .sales-select-all {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #334155;
+        white-space: nowrap;
+      }
+      .price-list-table .num,
+      .sales-register-table .num { text-align: right; }
+      .price-list-page .sales-toolbar select,
+      .price-list-page .sales-toolbar input[type="text"] {
+        height: 36px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0 12px;
+        background: #fff;
+      }
+      .whatsapp-share-overlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.45);
+        z-index: 4200;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+      .whatsapp-share-box {
+        width: min(460px, 100%);
+        background: #fff;
+        border-radius: 14px;
+        padding: 16px;
+        box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+      }
+      .whatsapp-share-box h3 { margin: 0 0 10px; }
+      .whatsapp-share-box label {
+        display: block;
+        font-size: 12px;
+        font-weight: 700;
+        color: #475569;
+        margin: 8px 0 4px;
+      }
+      .whatsapp-share-box input,
+      .whatsapp-share-box textarea {
+        width: 100%;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 13px;
+        box-sizing: border-box;
+      }
+      .whatsapp-share-box textarea { min-height: 140px; resize: vertical; }
+      .whatsapp-share-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 12px;
+      }
       .tab-btn {
         position: relative;
       }
@@ -2601,6 +2661,9 @@
           <button class="tab-btn" data-tab="sales">
             <span>Sales</span>
           </button>
+          <button class="tab-btn" data-tab="price-list">
+            <span>Prices</span>
+          </button>
           <button class="tab-btn" data-tab="categories">
             <span>Categories</span>
           </button>
@@ -2987,6 +3050,7 @@
                 <div class="mod-head-actions">
                   <button class="btn-nav-action ghost" id="btn-sales-print" type="button">🖨 Print</button>
                   <button class="btn-nav-action ghost" id="btn-sales-pdf" type="button">PDF</button>
+                  <button class="btn-nav-action ghost" id="btn-sales-whatsapp" type="button" data-whatsapp-action style="display:none;background:#128C7E;color:#fff;border-color:#128C7E;">WhatsApp</button>
                   <button class="btn-nav-action danger" id="btn-sales-delete-all" type="button">Delete all</button>
                 </div>
               </div>
@@ -3008,6 +3072,8 @@
                      <option value="50">50 / page</option>
                      <option value="100">100 / page</option>
                    </select>
+                   <label class="sales-select-all"><input type="checkbox" id="sales-select-all" /> Select all</label>
+                   <span class="settings-muted" style="font-size:12px;">Selected: <b id="sales-selected-count">0</b></span>
                  </div>
                  <div id="sales-list-table" class="sales-table-wrap"></div>
                  <div id="sales-pagination" class="sales-pagination"></div>
@@ -3034,10 +3100,41 @@
                    <div class="sale-detail-actions">
                      <button class="btn-nav-action accent" id="btn-detail-print" type="button">🖨 Print</button>
                      <button class="btn-nav-action ghost" id="btn-detail-pdf" type="button">📄 PDF</button>
+                     <button class="btn-nav-action ghost" id="btn-detail-whatsapp" type="button" data-whatsapp-action style="display:none;background:#128C7E;color:#fff;border-color:#128C7E;">WhatsApp</button>
                      <button class="btn-nav-action danger" id="btn-detail-delete" type="button">Delete</button>
                    </div>
                  </div>
                </div>
+            </div>
+          </div>
+
+          <!-- ─── PRICE LIST ──────────────────────────────────── -->
+          <div class="view-panel" id="tab-price-list">
+            <div class="panel-content price-list-page">
+              <div class="panel-header sales-page-head">
+                <div>
+                  <h2>Price list <span id="price-list-count" class="prod-total-count">0</span></h2>
+                  <p class="sales-page-sub">Customer selling prices by category</p>
+                </div>
+                <div class="mod-head-actions">
+                  <button class="btn-nav-action ghost" id="btn-price-list-print" type="button">🖨 Print</button>
+                  <button class="btn-nav-action ghost" id="btn-price-list-excel" type="button">Excel</button>
+                  <button class="btn-nav-action ghost" id="btn-price-list-whatsapp" type="button" data-whatsapp-action style="display:none;background:#128C7E;color:#fff;border-color:#128C7E;">WhatsApp</button>
+                </div>
+              </div>
+              <div class="data-panel sales-register-panel">
+                <div class="sales-toolbar">
+                  <input id="price-list-search" type="text" placeholder="Search name, SKU, barcode, category…" />
+                  <select id="price-list-category">
+                    <option value="all">All categories</option>
+                  </select>
+                  <label class="sales-select-all"><input type="checkbox" id="price-list-select-all" /> Select all</label>
+                  <button class="btn-nav-action ghost" id="btn-price-list-clear" type="button">Clear</button>
+                  <span class="settings-muted" style="font-size:12px;">Selected: <b id="price-list-selected">0</b></span>
+                </div>
+                <div id="price-list-table" class="sales-table-wrap"></div>
+                <div id="price-list-pagination" class="sales-pagination"></div>
+              </div>
             </div>
           </div>
 
@@ -3109,6 +3206,10 @@
                   <button type="button" class="settings-nav-btn" data-settings-section="sync">
                     Cloud sync
                     <small>Push / Get · Auto sync</small>
+                  </button>
+                  <button type="button" class="settings-nav-btn" data-settings-section="whatsapp">
+                    WhatsApp
+                    <small>Price list · Sales share</small>
                   </button>
                   <button type="button" class="settings-nav-btn" data-settings-section="backup">
                     Backup
@@ -3484,6 +3585,32 @@
                       <div id="cloud-sync-log" style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#f8fafc;padding:8px;font-size:12px;color:#334155;">
                         <div class="settings-muted">No sync activity yet.</div>
                       </div>
+                    </div>
+                  </section>
+
+                  <!-- ── WhatsApp ── -->
+                  <section class="settings-section" id="settings-section-whatsapp" data-settings-section="whatsapp">
+                    <div class="settings-section-head">
+                      <h3>WhatsApp</h3>
+                    </div>
+                    <div class="settings-card" id="whatsapp-settings-card">
+                      <div class="settings-card-head">
+                        <h3>WhatsApp sharing</h3>
+                        <span class="settings-tag local">This PC</span>
+                      </div>
+                      <div class="receipt-feature" style="margin:12px 0;">
+                        <label class="receipt-toggle" style="border:0;padding:0;">
+                          <span style="font-weight:700;">Enable WhatsApp</span>
+                          <span class="switch-toggle">
+                            <input type="checkbox" id="settings-enable-whatsapp" />
+                            <span class="switch-slider"></span>
+                          </span>
+                        </label>
+                      </div>
+                      <div class="settings-actions" style="margin-top:0;margin-bottom:8px;">
+                        <button class="btn-add-custom" id="btn-save-whatsapp-settings" type="button">Save WhatsApp setting</button>
+                      </div>
+                      <p class="settings-muted" id="whatsapp-settings-status" style="margin:0;font-size:12px;"></p>
                     </div>
                   </section>
 
@@ -4686,6 +4813,24 @@
       </div>
     </div>
 
+    <div id="whatsapp-share-modal" class="whatsapp-share-overlay">
+      <div class="whatsapp-share-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <h3 id="whatsapp-share-title">Send on WhatsApp</h3>
+          <button type="button" class="modal-close-btn" id="whatsapp-share-close" aria-label="Close">✕</button>
+        </div>
+        <label for="whatsapp-share-phone">WhatsApp number</label>
+        <input id="whatsapp-share-phone" type="tel" placeholder="03XXXXXXXXX" />
+        <label for="whatsapp-share-message">Message</label>
+        <textarea id="whatsapp-share-message"></textarea>
+        <p class="settings-muted" id="whatsapp-share-note" style="margin:8px 0 0;font-size:12px;"></p>
+        <div class="whatsapp-share-actions">
+          <button class="btn-nav-action ghost" id="whatsapp-share-cancel" type="button">Cancel</button>
+          <button class="btn-add-custom" id="whatsapp-share-send" type="button" style="background:#128C7E;">Open WhatsApp</button>
+        </div>
+      </div>
+    </div>
+
     <div id="sync-overlay" class="sync-overlay" aria-live="polite">
       <div class="sync-card">
         <div class="sync-stack">
@@ -4703,6 +4848,8 @@
     <script src="./scan-code.js"></script>
     <script src="./pos-receipt.js"></script>
     <script src="./pos-sales-layout.js"></script>
+    <script src="./pos-whatsapp.js"></script>
+    <script src="./pos-price-list.js"></script>
     <script src="./product-codes.js"></script>
     <script src="./optical-profile.js"></script>
     <script src="./sell.js"></script>
