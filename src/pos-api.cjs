@@ -16,7 +16,7 @@ function getActiveCompanyId() {
   return activeCompanyId;
 }
 
-async function request(accessToken, method, pathname, body) {
+async function request(accessToken, method, pathname, body, signal) {
   const base = config.resolveApiUrl();
   const url = `${base}${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
   try {
@@ -30,6 +30,7 @@ async function request(accessToken, method, pathname, body) {
     }
     const res = await fetch(url, {
       method,
+      signal,
       headers,
       body: body == null ? undefined : JSON.stringify(body),
     });
@@ -46,6 +47,8 @@ async function request(accessToken, method, pathname, body) {
     return {
       success: true,
       data: data.data !== undefined ? data.data : data,
+      pagination: data.pagination,
+      inactiveProducts: data.inactiveProducts,
       flat: data.flat,
       serverTime: data.serverTime,
       stats: data.stats || null,
@@ -124,8 +127,8 @@ function deleteHeldSale(token, id) {
   return request(token, 'DELETE', `/api/pos/sales/held/${id}`);
 }
 
-function syncOfflineSales(token, payload) {
-  return request(token, 'POST', '/api/pos/sales/sync', payload);
+function syncOfflineReturns(token, returns) {
+  return request(token, 'POST', '/api/pos/sales/sync', { returns });
 }
 
 function checkUserStatus(token) {
@@ -187,8 +190,16 @@ function getSale(token, id) {
   return request(token, 'GET', `/api/pos/sales/${id}`);
 }
 
+function updateSale(token, id, body) {
+  return request(token, 'PUT', `/api/pos/sales/${encodeURIComponent(id)}`, body);
+}
+
 function voidSale(token, id, body) {
   return request(token, 'POST', `/api/pos/sales/${id}/void`, body);
+}
+
+function deleteSale(token, id) {
+  return request(token, 'DELETE', `/api/pos/sales/${encodeURIComponent(id)}`);
 }
 
 function convertToInvoice(token, id, body) {
@@ -219,26 +230,31 @@ function locationQuery(_locationId) {
 
 async function fetchAllProducts(token, _locationId) {
   const all = [];
-  for (let page = 1; page <= 100; page += 1) {
-    const res = await request(token, 'GET', `/api/warehouse/products?limit=100&page=${page}`);
-    if (!res.success) {
-      if (page === 1) {
-        return request(token, 'GET', `/api/pos/products/search?q=&limit=2000&includeZeroStock=true`);
-      }
-      break;
+  const ids = new Set();
+  let expected;
+  let inactiveProducts = [];
+  const incomplete = { success: false, retryable: true, message: 'Product download incomplete. Retry Get from Cloud.' };
+  // Bulk imports share timestamps. Both clients page by unique product ID.
+  for (let page = 1; ; page++) {
+    const res = await request(token, 'GET', `/api/warehouse/products?includeInactiveIds=true&sortBy=id&sortOrder=asc&limit=200&page=${page}`);
+    if (!res.success) return res;
+    const rows = res.data;
+    if (page === 1 && Array.isArray(res.inactiveProducts)) inactiveProducts = res.inactiveProducts;
+    const meta = res.pagination;
+    if (!Array.isArray(rows) || meta?.page !== page || !Number.isSafeInteger(meta.total) || meta.total < 0) return incomplete;
+    expected ??= meta.total;
+    if (expected !== meta.total) return incomplete;
+    for (const row of rows) {
+      const id = String(row?.id || row?._id || '').trim();
+      if (!id || ids.has(id)) return incomplete;
+      ids.add(id);
+      all.push(row);
     }
-    const rows = Array.isArray(res.data)
-      ? res.data
-      : Array.isArray(res.data?.data)
-        ? res.data.data
-        : [];
-    all.push(...rows);
-    if (rows.length < 100) break;
+    if (ids.size === expected && !meta.hasNext) {
+      return { success: true, data: all, inactiveProducts: inactiveProducts.filter(row => !ids.has(row.id)) };
+    }
+    if (!rows.length || ids.size >= expected || meta.hasNext === false) return incomplete;
   }
-  if (!all.length) {
-    return request(token, 'GET', `/api/pos/products/search?q=&limit=2000&includeZeroStock=true`);
-  }
-  return { success: true, data: all };
 }
 
 function fetchAllCategories(token) {
@@ -436,6 +452,14 @@ function getProfile(token) {
   return request(token, 'GET', '/api/profile');
 }
 
+function getCurrentCompany(token) {
+  return request(token, 'GET', '/api/companies/current');
+}
+
+function updateCurrentCompany(token, body) {
+  return request(token, 'PUT', '/api/companies/current', body);
+}
+
 // ─── Restaurant orders (Flow #2) ─────────────────────────────────────────────
 function buildQuery(query = {}) {
   const params = new URLSearchParams();
@@ -539,7 +563,7 @@ module.exports = {
   holdSale,
   getHeldSales,
   deleteHeldSale,
-  syncOfflineSales,
+  syncOfflineReturns,
   processReturn,
   getShiftReport,
   getDailyReport,
@@ -560,6 +584,8 @@ module.exports = {
   publishMasterData,
   checkConnectivity,
   getProfile,
+  getCurrentCompany,
+  updateCurrentCompany,
   // POS Management APIs
   createTerminal,
   updateTerminal,
@@ -567,7 +593,11 @@ module.exports = {
   reopenShift,
   listSales,
   getSale,
+  getInvoiceSerial: token => request(token, 'GET', '/api/pos/invoice-serial'),
+  saveInvoiceSerial: (token, body) => request(token, 'PUT', '/api/pos/invoice-serial', body),
+  updateSale,
   voidSale,
+  deleteSale,
   convertToInvoice,
   getAuditLogs,
   saveReceiptSettings,
@@ -587,6 +617,7 @@ module.exports = {
   updateSupplier,
   deleteSupplier,
   fetchAllCustomers,
+  customerCredit: token => request(token, 'GET', '/api/warehouse/customers/pos-credit', null, AbortSignal.timeout(5000)),
   fetchTaxContext,
   setTaxEnabled,
   checkUserStatus,

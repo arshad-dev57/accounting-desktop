@@ -71,16 +71,15 @@ function renderSuppKpis() {
 }
 
 function filteredSuppliers() {
-  const q = suppState.query.trim().toLowerCase();
+  const matches = partySearch(suppState.query);
   return suppState.rows.filter((r) => {
     const status = r.status === 'inactive' || r.isActive === false ? 'inactive' : 'active';
     if (suppState.filter === 'active' && status !== 'active') return false;
     if (suppState.filter === 'inactive' && status !== 'inactive') return false;
-    if (!q) return true;
-    const hay = [r.name, r.companyName, r.phone, r.email, r.city, r.code, r.contactPerson]
-      .map((v) => String(v || '').toLowerCase())
-      .join(' ');
-    return hay.includes(q);
+    return matches([
+      r.name, r.companyName, r.email, r.city, r.code, r.contactPerson, r.address,
+      r.country, r.department, r.industry, r.businessType, r.taxId, r.supplierNumber,
+    ], [r.phone, r.mobile, r.alternatePhone]);
   });
 }
 

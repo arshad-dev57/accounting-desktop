@@ -287,6 +287,10 @@ async function open(userDataPath, options = {}) {
   addColumnIfMissing('suppliers', 'last_synced_at', 'TEXT');
   addColumnIfMissing('stock_movements', 'source_reason', 'TEXT');
   addColumnIfMissing('stock_movements', 'payload', 'TEXT');
+  // resolveSyncId runs once per incoming record, including full catalog refreshes.
+  for (const table of ['products', 'categories', 'subcategories', 'suppliers']) {
+    run(`CREATE INDEX IF NOT EXISTS idx_${table}_sync_id ON ${table}(sync_id)`);
+  }
   // Ensure existing rows are treated as synced (they originate from the cloud).
   run(`UPDATE categories SET sync_status = 'SYNCED' WHERE sync_status IS NULL`);
   run(`UPDATE subcategories SET sync_status = 'SYNCED' WHERE sync_status IS NULL`);
@@ -526,7 +530,7 @@ function nonEmptyImage(...candidates) {
   return '';
 }
 
-function upsertProduct(row) {
+function upsertProduct(row, fromCloud = false) {
   const idValue = row.id || row._id;
   if (!idValue) return;
   const id = resolveSyncId('products', row.syncId, idValue);
@@ -534,7 +538,8 @@ function upsertProduct(row) {
   const hasCostKey = Object.prototype.hasOwnProperty.call(row, 'costPrice')
     || Object.prototype.hasOwnProperty.call(row, 'cost_price')
     || Object.prototype.hasOwnProperty.call(row, 'landingCost');
-  const existing = get('SELECT cost_price, payload, image FROM products WHERE id = ?', [id]);
+  const existing = get('SELECT cost_price, payload, image, sync_status FROM products WHERE id = ?', [id]);
+  if (fromCloud && ['PENDING', 'FAILED', 'LOCAL'].includes(existing?.sync_status)) return;
   const incomingCost = Number(row.costPrice ?? row.cost_price ?? row.landingCost ?? 0);
   // Don't wipe a known cost when a lean sync payload omits pricing
   const costPrice = hasCostKey
@@ -856,7 +861,7 @@ function searchCustomers({ query = '', limit = 20 } = {}) {
     params.push(like, like, like, like);
   }
   sql += ` ORDER BY name LIMIT ?`;
-  params.push(Math.max(1, Number(limit) || 20));
+  params.push(limit === -1 ? -1 : Math.max(1, Number(limit) || 20));
   return all(sql, params).map((row) => {
     let extra = {};
     try { extra = JSON.parse(row.payload || '{}'); } catch { extra = {}; }
@@ -963,6 +968,55 @@ function addCustomerLedgerEntries(entries = []) {
   const ids = list.map((e) => insertLedgerRow(e));
   persist();
   return ids;
+}
+
+// Reconcile only invoice movements. Opening balances, receipts, manual
+// adjustments and the loyalty/store-credit wallets remain independent.
+function reconcilePosCredit(invoices) {
+  if (!Array.isArray(invoices)) return;
+  const key = 'pos_credit_references';
+  const previous = get('SELECT value FROM sync_state WHERE key = ?', [key])?.value || '[]';
+  const pairs = new Map();
+  const pairKey = (cid, ref) => JSON.stringify([cid, ref]);
+  for (const [cid, ref] of JSON.parse(previous)) {
+    pairs.set(pairKey(cid, ref), { customerId: cid, reference: ref, cents: 0, refunded: 0 });
+  }
+  const current = [];
+  for (const item of invoices) {
+    const { customerId, reference, charge, refunded } = item;
+    if (!customerId || !reference || !Number.isFinite(charge) || !Number.isFinite(refunded)) return;
+    current.push([customerId, reference]);
+    pairs.set(pairKey(customerId, reference), {
+      customerId, reference, cents: Math.round(charge * 100),
+      refunded: Math.round(refunded * 100), createdAt: item.createdAt,
+    });
+  }
+  for (const row of all(`SELECT customer_id, type, reference, amount FROM customer_ledger
+      WHERE kind='ACCOUNT' AND type IN ('CHARGE','VOID','POS_SYNC','REFUND')`)) {
+    const refund = row.type === 'REFUND';
+    const ref = refund ? /\(inv (.+)\)$/.exec(row.reference)?.[1] : row.reference;
+    const pair = pairs.get(pairKey(row.customer_id, ref));
+    if (!pair) continue;
+    if (refund) pair.refunded = Math.max(0, pair.refunded + Math.round(row.amount * 100));
+    else pair.cents -= Math.round(row.amount * 100);
+  }
+  const snapshot = JSON.stringify(current);
+  let changed = snapshot !== previous;
+  for (const pair of pairs.values()) {
+    const delta = pair.cents - pair.refunded;
+    if (!delta) continue;
+    ensureCustomerOpening(pair.customerId);
+    insertLedgerRow({
+      customerId: pair.customerId, reference: pair.reference, kind: 'ACCOUNT',
+      type: 'POS_SYNC', amount: delta / 100, createdAt: pair.createdAt,
+      note: delta > 0 ? 'Sale on account' : 'Credit sale correction',
+    }, 'SYNCED');
+    changed = true;
+  }
+  if (changed) {
+    run('INSERT OR REPLACE INTO sync_state (key, value) VALUES (?, ?)', [key, snapshot]);
+    persist();
+  }
 }
 
 function balancesFromRows(rows) {
@@ -1085,7 +1139,15 @@ function applyPage(page) {
   if (!db) throw new Error('Local catalog is not open');
   for (const row of page.categories || []) upsertCategory(row);
   for (const row of page.subcategories || []) upsertSubcategory(row);
-  for (const row of page.products || []) upsertProduct(row);
+  for (const row of page.products || []) upsertProduct(row, true);
+  // Keep historical payloads and protect edits newer than the deactivation.
+  for (const row of page.inactiveProducts || []) {
+    if (!row?.id || !Number.isFinite(Date.parse(row.updatedAt))) continue;
+    run(`UPDATE products SET is_active = 0, is_deleted = 1, sync_status = 'SYNCED'
+         WHERE id = ? AND is_deleted = 0
+           AND (sync_status = 'SYNCED' OR julianday(updated_at) < julianday(?))`,
+        [row.id, row.updatedAt]);
+  }
   for (const row of page.customers || []) upsertCustomer(row);
   for (const row of page.suppliers || []) upsertSupplier(row);
   if (page.nextCursor) setCursor(page.nextCursor);
@@ -1147,25 +1209,27 @@ function snapshotLocalPosOverlays() {
   return { categories, subcategories, products };
 }
 
-function findOverlayRow(list, id, syncId) {
-  if (!Array.isArray(list)) return null;
-  if (id) {
-    const byId = list.find((r) => String(r.id) === String(id));
-    if (byId) return byId;
+// Build once per refresh instead of scanning the full snapshot for every product.
+function overlayLookup(rows) {
+  const byId = new Map();
+  const bySync = new Map();
+  for (const row of rows || []) {
+    byId.set(String(row.id), row);
+    if (row.syncId && !bySync.has(String(row.syncId))) bySync.set(String(row.syncId), row);
   }
-  if (syncId) {
-    return list.find((r) => r.syncId && String(r.syncId) === String(syncId)) || null;
-  }
-  return null;
+  return (id, syncId) => byId.get(String(id)) || (syncId && bySync.get(String(syncId)));
 }
 
 /** Re-apply local POS overlays after a cloud refresh/seed. */
 function restoreLocalPosOverlays(overlay) {
   if (!overlay || !db) return false;
+  const category = overlayLookup(overlay.categories);
+  const subcategory = overlayLookup(overlay.subcategories);
+  const product = overlayLookup(overlay.products);
   let touched = false;
 
   for (const row of all(`SELECT id, sync_id, image FROM categories WHERE is_deleted = 0`)) {
-    const snap = findOverlayRow(overlay.categories, row.id, row.sync_id);
+    const snap = category(row.id, row.sync_id);
     if (snap?.image && (!row.image || String(row.image).trim() === '')) {
       run(`UPDATE categories SET image = ? WHERE id = ?`, [snap.image, row.id]);
       touched = true;
@@ -1177,7 +1241,7 @@ function restoreLocalPosOverlays(overlay) {
   }
 
   for (const row of all(`SELECT id, sync_id, image FROM subcategories WHERE is_deleted = 0`)) {
-    const snap = findOverlayRow(overlay.subcategories, row.id, row.sync_id);
+    const snap = subcategory(row.id, row.sync_id);
     if (snap?.image && (!row.image || String(row.image).trim() === '' || String(snap.image).startsWith('data:'))) {
       run(`UPDATE subcategories SET image = ? WHERE id = ?`, [snap.image, row.id]);
       touched = true;
@@ -1185,7 +1249,7 @@ function restoreLocalPosOverlays(overlay) {
   }
 
   for (const row of all(`SELECT id, sync_id, image, payload, stock_unit_name FROM products WHERE is_deleted = 0`)) {
-    const snap = findOverlayRow(overlay.products, row.id, row.sync_id);
+    const snap = product(row.id, row.sync_id);
     if (!snap) continue;
     const extra = parseJson(row.payload, {});
     let changed = false;
@@ -1405,10 +1469,25 @@ function counts() {
 // LOCAL STOCK MOVEMENTS (Offline-first inventory receiving/costing)
 // ═══════════════════════════════════════════════════════════════════════════
 
-/**
- * Adjust a product's current_stock in the local SQLite DB.
- * Returns { previousStock, newStock }.
- */
+function isUnsyncedProduct(id) {
+  const row = get('SELECT last_synced_at, sync_status FROM products WHERE id = ?', [id]);
+  return !!row && !row.last_synced_at && ['PENDING', 'FAILED'].includes(row.sync_status);
+}
+
+// The server already posted this movement. Keep the current sync status intact.
+function applyConfirmedSaleStock(items, direction = -1) {
+  for (const item of items || []) {
+    if (!item.productId || item.isCustom) continue;
+    const qty = Number(item.baseQuantity ?? item.quantity * (item.conversionFactor || 1));
+    if (!(qty > 0 && Number.isFinite(qty))) continue;
+    const row = get('SELECT payload FROM products WHERE id = ?', [item.productId]);
+    if (!row || parseJson(row.payload, {}).trackInventory === false) continue;
+    run('UPDATE products SET current_stock = current_stock + ? WHERE id = ? AND is_deleted = 0',
+      [direction * qty, item.productId]);
+  }
+  persist();
+}
+
 function adjustProductStockLocally(productId, delta) {
   const row = get('SELECT current_stock, name, stock_unit_name FROM products WHERE id = ? AND is_deleted = 0', [productId]);
   if (!row) throw new Error('Product not found locally');
@@ -2121,6 +2200,8 @@ function listPendingSync() {
       sku: row.sku || extra.sku || '',
       barcode: row.barcode || extra.barcodeNumber || extra.barcode || '',
       sellingPrice: Number(row.price ?? extra.sellingPrice ?? 0),
+      wholesalePrice: Number(extra.wholesalePrice ?? 0),
+      minWholesaleQty: Number(extra.minWholesaleQty ?? 0),
       costPrice: Number(row.cost_price ?? extra.costPrice ?? 0),
       taxRate: Number(row.tax_rate ?? extra.taxRate ?? 0),
       taxType: row.tax_type || extra.taxType || 'Exclusive',
@@ -2272,6 +2353,7 @@ module.exports = {
   addCustomerLedgerEntries,
   getCustomerBalances,
   getAllCustomerBalances,
+  reconcilePosCredit,
   listCustomerLedger,
   listLedgerBetween,
   reverseLedgerForReference,
@@ -2308,6 +2390,8 @@ module.exports = {
   markSynced,
   markFailed,
   pendingCounts,
+  isUnsyncedProduct,
+  applyConfirmedSaleStock,
   adjustProductStockLocally,
   addStockMovement,
   listStockMovements,

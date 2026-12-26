@@ -329,6 +329,8 @@ function mapLiveProduct(p) {
     barcode: p.barcodeNumber || p.barcode || '',
     price: Number(p.sellingPrice ?? p.price ?? 0),
     sellingPrice: Number(p.sellingPrice ?? p.price ?? 0),
+    ...(p.wholesalePrice != null && { wholesalePrice: Number(p.wholesalePrice) }),
+    ...(p.minWholesaleQty != null && { minWholesaleQty: Number(p.minWholesaleQty) }),
     costPrice: Number(p.costPrice ?? p.cost_price ?? p.landingCost ?? 0),
     taxRate: Number(p.taxRate || 0),
     taxType: p.taxType || 'Exclusive',
@@ -387,6 +389,7 @@ async function seedFromLiveApis(accessToken, locationId) {
     posApi.fetchAllCustomers(accessToken),
     posApi.fetchAllSuppliers(accessToken),
   ]);
+  if (!prodRes.success) return prodRes;
   const catRows = unwrapRows(catsRes);
   const prodRows = unwrapRows(prodRes);
   const custRows = unwrapRows(custRes);
@@ -401,13 +404,12 @@ async function seedFromLiveApis(accessToken, locationId) {
     categories: flat.categories,
     subcategories: flat.subcategories,
     products,
+    inactiveProducts: prodRes.inactiveProducts,
     customers: custRows,
     suppliers: suppRows,
     nextCursor: masterSqlite.getCursor() || '',
   });
-  if (locationId) {
-    masterSqlite.keepOnlyProductIds(products.map((p) => p.id));
-  }
+
   if (custRows.length) localDb.saveCustomers(custRows);
   if (prodRows.length) {
     try { localDb.saveProducts(prodRows); } catch (_) { /* ignore */ }
@@ -437,7 +439,7 @@ async function syncMasterData(accessToken, locationId, opts = {}) {
     res = await pull('');
   }
   if (!res.success) {
-    if (!masterSqlite.counts().products) {
+    if (!opts.snapshotOnly && !masterSqlite.counts().products) {
       const fallback = await seedFromLiveApis(accessToken, locationId);
       if (fallback.success) return fallback;
     }
@@ -461,10 +463,8 @@ async function syncMasterData(accessToken, locationId, opts = {}) {
     pages += 1;
     if (!page.hasMore) {
       const counts = masterSqlite.counts();
-      if (!counts.products) {
-        const fallback = await seedFromLiveApis(accessToken, locationId);
-        if (fallback.success) return { ...fallback, pages };
-      }
+      // refreshCatalog owns the single full download after the cursor pull.
+      if (opts.snapshotOnly) return { success: true, recovered, pages, cursor: page.nextCursor, counts };
       const live = await seedFromLiveApis(accessToken, locationId);
       return {
         success: true,
@@ -525,7 +525,7 @@ async function refreshCatalog(accessToken, locationId, opts = {}) {
 
   // Do NOT clearCatalog() — that wiped category/product images and MENU_ITEM types.
   // Merge pull + live APIs, then restore any local-only overlays.
-  const snapshot = await syncMasterData(accessToken, locationId, { push: false });
+  const snapshot = await syncMasterData(accessToken, locationId, { push: false, snapshotOnly: true });
   const live = await seedFromLiveApis(accessToken, locationId);
   if (localOverlay) {
     try {
@@ -534,10 +534,10 @@ async function refreshCatalog(accessToken, locationId, opts = {}) {
       console.warn('[sync] overlay restore failed:', err.message);
     }
   }
-  masterSqlite.reloadFromDisk();
-  const counts = masterSqlite.counts();
-  const tree = masterSqlite.getCategoryTree();
-  if (live.success || snapshot.success) {
+  // applyPage and restoreLocalPosOverlays already persist the open database.
+  if (live.success) {
+    const counts = masterSqlite.counts();
+    const tree = masterSqlite.getCategoryTree();
     return {
       success: true,
       refreshed: true,
@@ -549,7 +549,7 @@ async function refreshCatalog(accessToken, locationId, opts = {}) {
       pages: snapshot.pages || live.pages || 0,
     };
   }
-  return snapshot.success === false ? snapshot : live;
+  return live;
 }
 
 async function syncBidirectional(accessToken, opts = {}) {

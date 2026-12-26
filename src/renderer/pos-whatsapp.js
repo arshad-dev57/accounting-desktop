@@ -105,7 +105,12 @@
       return;
     }
     if (typeof modal?._download === 'function') {
-      try { modal._download(); } catch (err) { console.warn('[POS WhatsApp] download failed', err); }
+      try {
+        if (await modal._download() === false) return;
+      } catch (err) {
+        toast(err.message || 'Could not prepare the attachment', 'error');
+        return;
+      }
     }
     const url = 'https://wa.me/' + digits + '?text=' + encodeURIComponent(message);
     try {
@@ -126,35 +131,6 @@
     return profile.companyName || profile.company?.name || profile.organizationName
       || document.getElementById('company-brand-name')?.textContent
       || 'Bisonstechs POS';
-  }
-
-  function saleMessage(sales) {
-    const rows = Array.isArray(sales) ? sales : [];
-    const company = companyName();
-    if (!rows.length) return '';
-    if (rows.length === 1) {
-      const sale = rows[0];
-      const invoice = sale.invoiceNumber || sale.orderNumber || sale.id || '';
-      const customer = sale.customerName || sale.customer?.name || 'Customer';
-      const total = Number(sale.totalAmount || sale.grandTotal || 0).toFixed(2);
-      const items = (sale.items || []).map((item) => {
-        const name = item.productName || item.name || 'Item';
-        const qty = Number(item.quantity || 1);
-        const price = Number(item.unitPrice || item.price || 0).toFixed(2);
-        return '- ' + name + ' x' + qty + ' @ PKR ' + price;
-      }).join('\n');
-      return 'Dear ' + customer + ',\nInvoice ' + invoice + ' from ' + company + '.\n'
-        + (items ? items + '\n' : '')
-        + 'Total: PKR ' + total + '\nThank you.';
-    }
-    const lines = rows.map((sale) => {
-      const invoice = sale.invoiceNumber || sale.orderNumber || sale.id || '';
-      const customer = sale.customerName || sale.customer?.name || 'Walk-in';
-      const total = Number(sale.totalAmount || sale.grandTotal || 0).toFixed(2);
-      return invoice + ' · ' + customer + ' · PKR ' + total;
-    });
-    const sum = rows.reduce((n, sale) => n + Number(sale.totalAmount || sale.grandTotal || 0), 0);
-    return company + ' sales\n' + lines.join('\n') + '\nTotal: PKR ' + sum.toFixed(2);
   }
 
   function bind() {
@@ -179,7 +155,6 @@
     saveSettings,
     openShare,
     closeModal,
-    saleMessage,
     companyName,
     normalizeNumber,
   };

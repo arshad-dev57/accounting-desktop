@@ -194,20 +194,8 @@ async function fetchOrders() {
       priority: priorityFilter || undefined,
     });
 
-    // Fetch POS Sales
-    const posRes = await api.sales.getPOSSales({
-      page: currentPage,
-      limit: PAGE_LIMIT,
-      sortBy: 'createdAt',
-      sortOrder: 'desc',
-      search: searchTerm || undefined,
-      status: statusFilter || undefined,
-    });
-
-    if (!res?.success) {
-      tableBody.innerHTML = `<div class="empty-state" style="color:#dc2626;">${res?.message || 'Failed to load orders'}</div>`;
-      return;
-    }
+    const posRes = await api.pos.listSales();
+    if (!posRes?.success) throw Error(posRes?.message || 'Failed to load POS sales');
 
     // Process Sales Orders
     const raw = res.data;
@@ -231,21 +219,18 @@ async function fetchOrders() {
       totalPages = 1; hasNext = false; hasPrev = false;
     }
 
-    // Process POS Sales
-    if (posRes?.success) {
-      const posRaw = posRes.data;
-      if (posRaw && !Array.isArray(posRaw) && posRaw.data) {
-        posSales = posRaw.data;
-      } else {
-        posSales = Array.isArray(posRaw) ? posRaw : [];
-      }
-    } else {
-      posSales = [];
-    }
-
-    // Combine both datasets
+    const matching = posRes.data.filter(sale => {
+      const text = [sale.invoiceNumber, sale.customerName, sale.customerPhone].join(' ').toLowerCase();
+      const paid = sale.paidAmount >= sale.grandTotal ? 'Paid' : 'Unpaid';
+      return text.includes(searchTerm.toLowerCase()) && (!statusFilter || sale.status === statusFilter)
+        && (!paymentFilter || paymentFilter === paid) && !priorityFilter;
+    });
+    posSales = matching.slice((currentPage - 1) * PAGE_LIMIT, currentPage * PAGE_LIMIT);
+    totalRecords += matching.length;
+    totalPages = Math.max(totalPages, Math.ceil(matching.length / PAGE_LIMIT));
+    hasNext = currentPage < totalPages;
+    hasPrev = currentPage > 1;
     const allRecords = [...orders, ...posSales];
-    totalRecords = allRecords.length;
 
     // KPIs (on current page — mirrors Next.js behaviour)
     kpiPending.textContent = allRecords.filter(o => o.orderStatus === 'Pending' || o.status === 'Pending').length;
@@ -333,8 +318,9 @@ function renderTable() {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.idx);
       const type = btn.dataset.type;
-      const record = type === 'pos' ? posSales[idx] : orders[idx];
-      openDetailModal(record, type === 'pos');
+      const record = allRecords[idx];
+      if (type==='pos') return openSaleDetail(record.id);
+      openDetailModal(record);
     });
   });
   tableBody.querySelectorAll('[data-action="status"]').forEach(sel => {
@@ -401,19 +387,19 @@ async function handleDeleteOrder(id) {
 async function handleDeletePOSSale(id) {
   if (!confirm('Are you sure you want to delete this POS sale? This action cannot be undone.')) return;
   try {
-    const res = await api.sales.deletePOSSale(id);
+    const res = await api.pos.deleteSale(id);
     if (!res?.success) { alert(res?.message || 'Failed to delete POS sale'); }
     fetchOrders();
   } catch (err) { alert(err.message || 'Error'); }
 }
 
 async function handleDeleteAll() {
-  const allRecords = [...orders, ...posSales];
+  const allRecords = orders;
   if (!allRecords.length) {
     alert('No orders to delete.');
     return;
   }
-  if (!confirm(`Are you sure you want to delete ALL ${allRecords.length} records? This action cannot be undone.`)) return;
+  if (!confirm(`Are you sure you want to delete ALL ${allRecords.length} sales orders? This action cannot be undone.`)) return;
   try {
     // Delete records one by one (API might not have bulk delete)
     let successCount = 0;
@@ -423,12 +409,7 @@ async function handleDeleteAll() {
       const isPOS = record.invoiceNumber !== undefined;
       if (!id) continue;
       try {
-        let res;
-        if (isPOS) {
-          res = await api.sales.deletePOSSale(id);
-        } else {
-          res = await api.sales.deleteOrder(id);
-        }
+        const res = await api.sales.deleteOrder(id);
         if (res?.success) successCount++;
         else failCount++;
       } catch (err) {
@@ -469,7 +450,7 @@ function openDetailModal(record, isPOS = false) {
         ${item.taxAmount ? `<div style="font-size:11px;">${money(item.taxAmount)}</div>` : ''}
       </td>
       <td style="padding:8px 12px;text-align:right;font-weight:600;">
-        ${money((Number(item.totalPrice) || 0) + (Number(item.taxAmount) || 0))}
+        ${money(item.lineTotal ?? ((Number(item.totalPrice) || 0) + (Number(item.taxAmount) || 0)))}
       </td>
     </tr>`).join('');
 
@@ -1182,3 +1163,31 @@ async function boot() {
 boot().catch(err => {
   tableBody.innerHTML = `<div class="empty-state" style="color:#dc2626;">${err.message}</div>`;
 });
+
+// POS invoices on the combined orders page use the same editor and API as Sell.
+const srMoney=money;
+const srDate=s=>new Date(s.createdAt || s.date);
+const srBalance=s=>Math.max(0,Number(s.grandTotal)-Number(s.paidAmount || 0));
+const loadSalesRegister=()=>fetchOrders();
+const showToast=message=>alert(message);
+const isMenuItem=p=>p.itemType==='MENU_ITEM';
+const isIngredientItem=p=>p.itemType==='INGREDIENT' || p.showInPos===false;
+const allowsNegativeStock=()=>JSON.parse(localStorage.getItem('pos_settings') || '{}').allowNegativeStock===true;
+function escapeHtmlAttr(value) {
+  const el=document.createElement('span');
+  el.textContent=value;
+  return el.innerHTML;
+}
+function resolveUom(p) {
+  const stockUnit=p.stockUnitName || p.stockUnit || 'Pcs';
+  return {stockUnit,salesUnit:p.salesUnitName || p.salesUnit || p.unitName || stockUnit,
+    salesFactor:Number(p.salesConversionFactor || 1),allowFractional:!!p.allowFractionalQty};
+}
+async function outputSalesPdf([sale],action,register=false,copies=1) {
+  const profile=await api.pos.getProfile();
+  const layout=window.PosSalesLayout;
+  const html=layout.buildInvoiceHtml(sale,undefined,layout.brandingFromReceipt(profile.data));
+  const result=await api.print.a4Html(html,layout.paperSize(),action,'Invoice-'+sale.invoiceNumber,copies,
+    sale.customerPhone || sale.customer?.phone);
+  if (!result.ok && !/cancel/i.test(result.error)) alert(result.error);
+}

@@ -101,8 +101,8 @@
       return;
     }
     const pos = api.pos || {};
-    if (typeof pos.syncOfflineSales === 'function') {
-      try { await pos.syncOfflineSales(); } catch (_) { /* continue */ }
+    if (typeof pos.syncOfflineReturns === 'function') {
+      try { await pos.syncOfflineReturns(); } catch (_) { /* continue */ }
     }
     if (typeof pos.pushMasterData === 'function') {
       try { await pos.pushMasterData(); } catch (_) { /* continue */ }

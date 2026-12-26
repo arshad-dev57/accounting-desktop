@@ -1,0 +1,20 @@
+#prod-tabs,#prod-form .prod-pane {display:none}
+#prod-form .prod-form-body {background:#f4f7fb;padding:0 22px 24px;scroll-padding:55px}
+#prod-form-error {position:sticky;top:0;z-index:2}
+#prod-form-error:not(:empty) {background:#fff1ef;padding:12px}
+.item-section {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px;margin:14px auto;max-width:940px;background:white;border:1px solid #dfe7f0;border-radius:14px;padding:20px 24px}
+.item-section h3 {margin:0;color:#142f51;font-size:17px}
+.item-section p {margin:4px 0 0;font-size:13px;color:#708098}
+.item-section .pf-label {font-size:13px;color:#30425b}
+.item-section :is(input,select,textarea) {background:#f9fbfe}
+.item-section input[readonly] {background:#eef2f6;color:#52617a}
+.item-section .pf-check {font-weight:600}
+.item-section input[type=checkbox] {width:17px;height:17px;accent-color:#0874de}
+.item-codes summary {cursor:pointer;color:#1267b5;font-weight:600;font-size:13px}
+.item-codes>div {display:flex;margin-top:10px;gap:15px}
+.item-codes>div>div {flex:1;min-width:0}
+#pf-profit {padding:12px;background:#e5f9f0;border-radius:8px;color:#087758;font-size:14px;font-weight:650}
+#pf-profit.loss {background:#fff1ed;color:#ac3328}
+#pf-usePack {margin-left:10px}
+#item-basic .select-add button {min-width:70px}
+#prod-form .prod-form-actions {padding:12px 20px}

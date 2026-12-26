@@ -1,5 +1,6 @@
 
 const config = require('./config.cjs');
+const { getActiveCompanyId } = require('./pos-api.cjs');
 
 async function request(accessToken, method, pathname, body) {
   const base = config.resolveApiUrl();
@@ -9,6 +10,7 @@ async function request(accessToken, method, pathname, body) {
       method,
       headers: {
         Accept: 'application/json',
+        ...(getActiveCompanyId() ? { 'X-Company-Id': getActiveCompanyId() } : {}),
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken}`,
       },

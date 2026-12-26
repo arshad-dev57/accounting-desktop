@@ -634,7 +634,7 @@ function returnedQtyBySale(saleId) {
 /** Totals for a stored sale, rebuilding grand total for older rows that lack it. */
 function saleGrandTotal(sale) {
   const explicit = Number(sale.grandTotal ?? sale.totalAmount ?? sale.total ?? sale.finalTotal ?? 0);
-  if (explicit > 0) return explicit;
+  if (sale.grandTotal != null || explicit > 0) return explicit;
   const items = sale.items || [];
   const lines = items.reduce((sum, i) => sum + (Number(i.lineTotal) || (Number(i.quantity || 0) * Number(i.unitPrice || 0))), 0);
   return Math.max(0, lines - (Number(sale.discountTotal) || 0));
@@ -1658,51 +1658,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('print:a4Html', async (_event, payload) => {
-    const html = String(payload?.html || '');
-    if (!html) return { ok: false, error: 'empty-html' };
-    let printWin = null;
-    const tmpPath = path.join(app.getPath('temp'), 'bison-a4-print-' + Date.now() + '.html');
-    try {
-      fs.writeFileSync(tmpPath, html, 'utf8');
-      printWin = new BrowserWindow({
-        show: false,
-        width: 794,
-        height: 1123,
-        backgroundColor: '#ffffff',
-        webPreferences: {
-          nodeIntegration: false,
-          contextIsolation: true,
-          sandbox: true,
-        },
-      });
-      await printWin.loadFile(tmpPath);
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      await new Promise((resolve, reject) => {
-        printWin.webContents.print(
-          {
-            silent: false,
-            printBackground: true,
-            pageSize: 'A4',
-            margins: { marginType: 'none' },
-            scaleFactor: 100,
-          },
-          (success, failureReason) => {
-            if (success) resolve();
-            else reject(new Error(failureReason || 'print-cancelled'));
-          }
-        );
-      });
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err.message || 'a4-print-failed' };
-    } finally {
-      try { if (printWin && !printWin.isDestroyed()) printWin.close(); } catch { /* ignore */ }
-      setTimeout(() => {
-        try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
-      }, 15000);
-    }
-  });
+  ipcMain.handle('print:a4Html', require('./report-output.cjs').outputReport);
 
   ipcMain.handle('auth:saveSession', (_event, sessionData) => {
     if (!sessionData || !sessionData.accessToken) return false;
@@ -2270,28 +2226,13 @@ function registerIpc() {
   ipcMain.handle('pos:getInvoiceSerial', async () => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
-    const serial = localDb.getInvoiceSerialSettings();
-    return {
-      success: true,
-      data: {
-        ...serial,
-        preview: localDb.previewInvoiceNumber(serial),
-      },
-    };
+    return posApi.getInvoiceSerial(auth.session.accessToken);
   });
 
   ipcMain.handle('pos:saveInvoiceSerial', async (_event, payload) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
-    const serial = localDb.saveInvoiceSerialSettings(payload || {});
-    return {
-      success: true,
-      data: {
-        ...serial,
-        preview: localDb.previewInvoiceNumber(serial),
-      },
-      message: 'Invoice serial settings saved',
-    };
+    return posApi.saveInvoiceSerial(auth.session.accessToken, payload);
   });
 
   ipcMain.handle('pos:renumberEmptyInvoices', async () => {
@@ -2323,40 +2264,39 @@ function registerIpc() {
     }
   });
 
+  function onlineSales(auth) {
+    const { accessToken, user } = auth.session;
+    const company = posApi.getActiveCompanyId();
+    return require('./cloud-sales.cjs').cloudSales(posApi, accessToken, company, () => {
+      const current = requireAuth();
+      return current.ok && currentUserId(current.session.user) === currentUserId(user) &&
+        posApi.getActiveCompanyId() === company;
+    });
+  }
+
   ipcMain.handle('pos:completeSale', async (_event, payload) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
-    if (!activeShift?.id) return { success: false, message: 'Open a shift first' };
+    if (!activeShift?.id || activeShift.status !== 'Open') return { success: false, message: 'Open a shift first' };
     const enriched = stampScopedPayload(auth, payload);
-    // Always mint a proper serial when missing / placeholder (POS-L-timestamp etc.)
-    if (localDb.isPlaceholderInvoice(enriched.invoiceNumber)) {
-      enriched.invoiceNumber = localDb.allocateInvoiceNumber().invoiceNumber;
-    }
-
-    // Customer tenders (store credit / points / on account) must be backed by a balance.
-    let ledgerEntries = [];
     try {
       masterSqlite.reloadFromDiskSafe();
-      ledgerEntries = buildSaleLedgerEntries(enriched, auth);
+      const entries = buildSaleLedgerEntries(enriched, auth);
+      const items = enriched.items.map(item => item.productId && masterSqlite.isUnsyncedProduct(item.productId)
+        ? { ...item, productId: null, productUnitId: null, isCustom: true } : item);
+      const sale = await onlineSales(auth).create({ ...enriched, items });
+      // These are catalog and wallet caches only. Never enqueue a confirmed sale for upload.
+      try {
+        masterSqlite.applyConfirmedSaleStock(enriched.items);
+        masterSqlite.addCustomerLedgerEntries(entries.map(e => ({ ...e, reference: sale.invoiceNumber || sale.id })));
+      } catch (err) {
+        console.warn('Sale confirmed. Refresh catalog and customer balances.', err.message);
+      }
+      return { success: true, data: sale };
     } catch (err) {
       return { success: false, message: err.message };
     }
-
-    const saved = localDb.addSaleToQueue(enriched);
-    try { masterSqlite.addLocalSale(saved); } catch (err) {
-      console.warn('[sqlite] local sale persist failed', err.message);
-    }
-    try {
-      masterSqlite.addCustomerLedgerEntries(
-        ledgerEntries.map((e) => ({ ...e, reference: saved.invoiceNumber || saved.id }))
-      );
-    } catch (err) {
-      console.warn('[sqlite] customer ledger write failed', err.message);
-    }
-    console.log('[offline] Sale queued locally:', saved.id, 'loc=', enriched.locationId);
-    return { success: true, data: saved, message: 'Sale saved locally. Will sync on next sync.' };
   });
-
 
   ipcMain.handle('pos:enterShift', () => {
     showShiftScreen();
@@ -2600,8 +2540,8 @@ function registerIpc() {
   });
 
 
-  // ─── OFFLINE-FIRST: Full sync → upload queues → refresh caches ───────────
-  ipcMain.handle('pos:syncOfflineSales', async () => {
+  // Confirmed sales use the direct API. Cloud push only flushes returns and shifts here.
+  ipcMain.handle('pos:syncOfflineReturns', async () => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
 
@@ -2612,90 +2552,10 @@ function registerIpc() {
       '';
     if (activeCompany) applyApiCompanyContext(activeCompany);
 
-    // Non-admin only syncs their location's queued sales/returns (already company-scoped on disk)
-    const salesQueue = filterRecordsForUser(auth.session.user, localDb.getSalesQueue());
     const returnsQueue = filterRecordsForUser(auth.session.user, localDb.getReturnsQueue());
     const shiftsQueue = localDb.getShiftsQueue();
 
-    const results = { sales: null, returns: null, shifts: null, cacheRefreshed: false, errors: [] };
-
-    // 1) Upload queued sales
-    if (salesQueue.length > 0) {
-      // Sanitize sales data before sending to backend
-      const sanitizedSales = salesQueue.map(sale => {
-        // Keep real cloud shift ids; drop local-only ones so backend remaps to an open shift
-        const shiftId = String(sale.shiftId || '').trim();
-        const keepShift = shiftId && !shiftId.startsWith('local-shift-');
-        const { shiftId: _drop, ...saleWithoutShiftId } = sale;
-
-        return {
-          ...saleWithoutShiftId,
-          ...(keepShift ? { shiftId } : {}),
-          companyId: sale.companyId || activeCompany || undefined,
-          items: (sale.items || []).map(item => {
-            // Handle taxRate - if it's an object, extract the rate value
-            let taxRateValue = 0;
-            if (typeof item.taxRate === 'object' && item.taxRate !== null) {
-              taxRateValue = item.taxRate.rate || 0;
-            } else {
-              taxRateValue = Number(item.taxRate || 0);
-            }
-
-            return {
-              ...item,
-              taxRate: taxRateValue
-            };
-          })
-        };
-      });
-
-      const res = await posApi.syncOfflineSales(token, { sales: sanitizedSales });
-      results.sales = res;
-      if (res.success) {
-        // Only remove sales that were actually synced (success or skipped/duplicate).
-        // Failed ones stay in the queue so the next sync retries them.
-        const saleResults = Array.isArray(res.data) ? res.data : [];
-        const syncedIds = saleResults
-          .filter((r) => r.status === 'success' || r.status === 'skipped')
-          .map((r) => r.id);
-
-        // Never wipe the full queue — other users/locations may have pending rows
-        if (syncedIds.length > 0) {
-          localDb.removeFromSalesQueue(syncedIds);
-        }
-
-        const failed = saleResults.filter((r) => r.status === 'failed');
-        if (failed.length > 0) {
-          const reasons = failed.map((r) => `${r.id}: ${r.reason || 'unknown'}`).join('; ');
-          console.error(`[sync] Sale failures (${failed.length}): ${reasons}`);
-          results.errors.push(
-            `${failed.length} sale(s) failed to sync: ${reasons}`
-          );
-        }
-
-        // Also clear synced sales from local SQLite database
-        try {
-          masterSqlite.reloadFromDiskSafe();
-          syncedIds.forEach(id => {
-            try {
-              masterSqlite.markLocalSaleSynced(id);
-            } catch (err) {
-              console.error(`Error marking synced sale ${id} in local DB:`, err.message);
-            }
-          });
-          console.log(`[sync] Marked ${syncedIds.length} sales as synced in local SQLite.`);
-        } catch (err) {
-          console.error(`Error cleaning local SQLite:`, err.message);
-        }
-        console.log(`[sync] ${syncedIds.length}/${salesQueue.length} sale(s) uploaded.`);
-      } else {
-        results.errors.push(`Sales sync failed: ${res.message}`);
-      }
-    } else {
-      results.sales = { success: true, message: 'No sales to sync.' };
-    }
-
-    // 2) Upload queued returns
+    const results = { returns: null, shifts: null, errors: [] };
     if (returnsQueue.length > 0) {
       // Ensure every queued return has the correct type flag for backend routing
       const sanitizedReturns = returnsQueue.map((ret) => ({
@@ -2707,7 +2567,7 @@ function registerIpc() {
         reason: ret.reason || 'Customer return',
       }));
 
-      const res = await posApi.syncOfflineSales(token, { returns: sanitizedReturns });
+      const res = await posApi.syncOfflineReturns(token, sanitizedReturns);
       results.returns = res;
       if (res.success) {
         const returnResults = Array.isArray(res.data) ? res.data : [];
@@ -2735,60 +2595,12 @@ function registerIpc() {
       results.returns = { success: true, message: 'No returns to sync.' };
     }
 
-    // 3) Upload shift actions (best-effort — shifts already live on server)
+    // Upload shift actions (best-effort — shifts already live on server)
     if (shiftsQueue.length > 0) {
       localDb.clearShiftsQueue();
       results.shifts = { success: true, message: `${shiftsQueue.length} shift action(s) flushed.` };
     } else {
       results.shifts = { success: true, message: 'No shift actions to sync.' };
-    }
-
-    // 4) Refresh local caches with fresh data from the server
-    try {
-      const [prodRes, catRes, custRes, taxRes] = await Promise.all([
-        posApi.fetchAllProducts(token),
-        posApi.fetchAllCategories(token),
-        posApi.fetchAllCustomers(token),
-        posApi.fetchTaxContext(token),
-      ]);
-      if (prodRes.success && Array.isArray(prodRes.data)) localDb.saveProducts(prodRes.data);
-      if (catRes.success && Array.isArray(catRes.data)) localDb.saveCategories(catRes.data);
-      if (custRes.success && Array.isArray(custRes.data)) localDb.saveCustomers(custRes.data);
-      if (taxRes.success && taxRes.data) localDb.saveTaxContext(taxRes.data);
-
-      // Also refresh location/terminal caches scoped to this user
-      try {
-        await refreshScopedCatalogCaches(token, auth.session.user);
-      } catch (scopeErr) {
-        console.warn('[sync] scope cache refresh failed:', scopeErr.message);
-      }
-
-      // Reload full company catalog into SQLite (not warehouse-scoped)
-      try {
-        await masterSync.refreshCatalog(token, '');
-      } catch (catErr) {
-        console.warn('[sync] catalog refresh failed:', catErr.message);
-      }
-
-      results.cacheRefreshed = !!(
-        (prodRes.success && Array.isArray(prodRes.data)) ||
-        (catRes.success && Array.isArray(catRes.data)) ||
-        (custRes.success && Array.isArray(custRes.data))
-      );
-      if (results.cacheRefreshed) {
-        console.log('[sync] Local caches refreshed from server.');
-      } else {
-        const why = [prodRes, catRes, custRes]
-          .map((r) => r?.message)
-          .filter(Boolean)
-          .slice(0, 2)
-          .join('; ') || 'API unreachable';
-        console.warn('[sync] Cache refresh skipped —', why);
-        results.errors.push(`Cache refresh failed: ${why}`);
-      }
-    } catch (err) {
-      results.errors.push(`Cache refresh failed: ${err.message}`);
-      console.error('[sync] Cache refresh error:', err);
     }
 
     const allOk = results.errors.length === 0;
@@ -2958,10 +2770,11 @@ function registerIpc() {
 
     try {
       masterSqlite.reloadFromDiskSafe();
-      const localSales = filterRecordsForUser(
-        auth.session.user,
-        masterSqlite.listAllLocalSales()
-      );
+      const shiftRows = String(shiftId).startsWith('local-shift-')
+        ? masterSqlite.listAllLocalSales()
+        : (await onlineSales(auth).list(null, { shiftId })).data;
+      const localSales = filterRecordsForUser(auth.session.user, shiftRows)
+        .filter(s => !['Cancelled', 'Voided', 'Held'].includes(s.status));
 
       const currentShift = localDb.getActiveShift();
       const historyShifts = localDb.getShiftsHistory();
@@ -3150,29 +2963,7 @@ function registerIpc() {
   ipcMain.handle('pos:getDailyReport', async (_event, paramsString) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
-    try {
-      masterSqlite.reloadFromDiskSafe();
-      const localSales = masterSqlite.listAllLocalSales();
-      let totalSales = 0;
-      let taxTotal = 0;
-      let salesCount = 0;
-      for (const sale of localSales) {
-        totalSales += Number(sale.total || sale.totalAmount || sale.finalTotal || 0);
-        taxTotal += Number(sale.taxAmount || sale.tax || 0);
-        salesCount++;
-      }
-      return {
-        success: true,
-        data: {
-          totalSales,
-          taxTotal,
-          salesCount,
-          netSales: totalSales - taxTotal,
-        }
-      };
-    } catch (err) {
-      return { success: false, message: err.message || 'Daily report failed' };
-    }
+    return posApi.getDailyReport(auth.session.accessToken, paramsString);
   });
 
   ipcMain.handle('pos:verifyManager', async (_event, payload) => {
@@ -3201,22 +2992,21 @@ function registerIpc() {
   ipcMain.handle('pos:searchCustomers', async (_event, { q, limit }) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
-    const query = (q || '').trim().toLowerCase();
+    const rawQ = (q || '').trim();
+    const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ').trim();
+    const qNorm = norm(rawQ);
+    const tokens = qNorm.split(/\s+/).filter(Boolean);
+    const matchCustomer = (c) => {
+      if (!tokens.length) return true;
+      const hay = [c.name, c.email, c.phone, c.code, c.companyName].map(norm).join(' ');
+      const flat = hay.replace(/\s+/g, '');
+      return tokens.every((t) => hay.includes(t) || flat.includes(t));
+    };
     try {
       masterSqlite.reloadFromDiskSafe();
-      const localHits = masterSqlite.searchCustomers({ query, limit: limit || 20 });
-      if (localHits.length) return { success: true, data: localHits };
-      // Fallback: search local JSON cache
-      let customers = localDb.getCustomers() || [];
-      let filtered = customers;
-      if (query) {
-        filtered = customers.filter(
-          (c) =>
-            (c.name || '').toLowerCase().includes(query) ||
-            (c.email || '').toLowerCase().includes(query) ||
-            (c.phone || '').toLowerCase().includes(query)
-        );
-      }
+      const all = masterSqlite.searchCustomers({ query: '', limit: 10000 });
+      const source = all.length ? all : (localDb.getCustomers() || []);
+      const filtered = tokens.length ? source.filter(matchCustomer) : source;
       return { success: true, data: filtered.slice(0, limit || 20) };
     } catch (err) {
       return { success: false, message: err.message || 'Customer search failed' };
@@ -3273,11 +3063,24 @@ function registerIpc() {
     return { success: true, data: created };
   });
 
+  async function refreshCustomerCredit(auth) {
+    const company = posApi.getActiveCompanyId();
+    if (!company || !masterSqlite.isOpenForCompany(company)) return;
+    const result = await posApi.customerCredit(auth.session.accessToken);
+    if (company !== posApi.getActiveCompanyId() || !masterSqlite.isOpenForCompany(company)) {
+      throw new Error('Company changed. Reopen Customers.');
+    }
+    masterSqlite.reloadFromDiskSafe();
+    if (result.success && result.data?.companyId === company) {
+      masterSqlite.reconcilePosCredit(result.data.invoices);
+    }
+  }
+
   ipcMain.handle('pos:getCustomerCreditInfo', async (_event, customerId) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
-      masterSqlite.reloadFromDiskSafe();
+      await refreshCustomerCredit(auth);
       const customer = masterSqlite.getCustomerById(customerId);
       let payload = {};
       try { payload = JSON.parse(customer?.payload || '{}'); } catch { payload = {}; }
@@ -3305,8 +3108,8 @@ function registerIpc() {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
-      masterSqlite.reloadFromDiskSafe();
-      const customers = masterSqlite.searchCustomers({ query: params?.query || '', limit: params?.limit || 5000 });
+      await refreshCustomerCredit(auth);
+      const customers = masterSqlite.searchCustomers({ query: params?.query || '', limit: params?.limit ?? -1 });
       const balances = masterSqlite.getAllCustomerBalances();
       const sales = masterSqlite.listAllLocalSales();
       const rows = customers.map((c) => ({
@@ -3324,7 +3127,7 @@ function registerIpc() {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
-      masterSqlite.reloadFromDiskSafe();
+      await refreshCustomerCredit(auth);
       const customer = masterSqlite.searchCustomers({ query: '', limit: 1000000 }).find((c) => c.id === customerId);
       if (!customer) return { success: false, message: 'Customer not found' };
       const sales = masterSqlite.listAllLocalSales();
@@ -3403,6 +3206,10 @@ function registerIpc() {
       for (const key of allowed) if (patch && patch[key] !== undefined) clean[key] = patch[key];
       if (clean.creditLimit !== undefined) clean.creditLimit = Math.max(0, Number(clean.creditLimit) || 0);
       if (clean.name !== undefined && !String(clean.name).trim()) return { success: false, message: 'Name is required' };
+      const before = masterSqlite.getCustomerById(id);
+      const prior = JSON.parse(before?.payload || '{}');
+      const priorOpening = Number(prior.receivableAmount ?? prior.openingReceivable) || 0;
+      if (clean.receivableAmount !== undefined) masterSqlite.getCustomerBalances(id);
       const updated = masterSqlite.updateCustomerFields(id, clean);
       if (id && !String(id).startsWith('local-cust-')) {
         try {
@@ -3419,7 +3226,11 @@ function registerIpc() {
         }
       }
       if (clean.receivableAmount !== undefined) {
-        setCustomerAccountBalance(id, clean.receivableAmount, 'Receivable updated from customer form', currentUserId(auth.session?.user));
+        const delta = roundMoney(Number(clean.receivableAmount) - priorOpening);
+        if (delta) masterSqlite.addCustomerLedgerEntries([{
+          customerId: id, kind: 'ACCOUNT', type: 'ADJUST', amount: delta,
+          note: 'Opening receivable updated', createdBy: currentUserId(auth.session?.user),
+        }]);
       }
       return { success: true, data: { ...updated, balances: masterSqlite.getCustomerBalances(id) } };
     } catch (err) {
@@ -3519,7 +3330,7 @@ function registerIpc() {
     }
   });
 
-  /** Raw local data for the Reports screen; aggregation happens in the renderer. */
+  /** Sales from the server with catalog and return data for report aggregation. */
   ipcMain.handle('reports:getData', async (_event, params) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
@@ -3531,8 +3342,11 @@ function registerIpc() {
         const t = new Date(iso || 0).getTime();
         return t >= from.getTime() && t <= to.getTime();
       };
-      const sales = filterRecordsForUser(auth.session.user, masterSqlite.listAllLocalSales())
-        .filter((s) => inRange(s.createdAt))
+      const result = await onlineSales(auth).list(null, {
+        startDate: from.toISOString().slice(0, 10), endDate: to.toISOString().slice(0, 10),
+      });
+      const sales = filterRecordsForUser(auth.session.user, result.data)
+        .filter((s) => inRange(s.createdAt) && !['Cancelled', 'Voided', 'Held'].includes(s.status))
         .map((s) => ({ ...s, grandTotal: roundMoney(saleGrandTotal(s)) }));
       const returns = filterRecordsForUser(auth.session.user, masterSqlite.listAllLocalReturns() || [])
         .filter((r) => inRange(r.createdAt));
@@ -3666,7 +3480,7 @@ function registerIpc() {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     const next = String(layout || '').trim();
-    if (!['sales_tax', 'procurement', 'confirmation', 'grid'].includes(next)) {
+    if (!['classic_sale', 'sales_tax', 'procurement', 'confirmation', 'grid'].includes(next)) {
       return { success: false, message: 'Invalid print layout' };
     }
     try {
@@ -3718,6 +3532,7 @@ function registerIpc() {
                 d.organizationName ||
                 liveBiz.companyName ||
                 companyName,
+              reportApiUrl: config.resolveApiUrl(),
               logo: liveCompany.logo || liveBiz.logo || logo || '',
               company: liveCompany.name ? liveCompany : company,
               businessDetails: liveBiz.logo || liveBiz.companyName ? liveBiz : business,
@@ -3738,12 +3553,55 @@ function registerIpc() {
         email: user.email || '',
         role: user.role || 'cashier',
         companyName,
+        reportApiUrl: config.resolveApiUrl(),
         logo,
         company,
         businessDetails: business,
         organizationName: user.organizationName || '',
       },
     };
+  });
+
+  ipcMain.handle('pos:getCurrentCompany', async () => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      const res = await posApi.getCurrentCompany(auth.session.accessToken);
+      if (res?.success && res.data) {
+        const prev = auth.session.user || {};
+        auth.session.user = {
+          ...prev,
+          organizationName: res.data.name || prev.organizationName,
+          company: { ...(prev.company || {}), ...res.data },
+        };
+        try { localDb.saveSession?.(auth.session); } catch (_) { /* ignore */ }
+      }
+      return res;
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not load company' };
+    }
+  });
+
+  ipcMain.handle('pos:updateCurrentCompany', async (_event, body) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      const res = await posApi.updateCurrentCompany(auth.session.accessToken, body || {});
+      if (res?.success && res.data) {
+        const prev = auth.session.user || {};
+        const updatedCompany = { ...(prev.company || {}), ...res.data };
+        auth.session.user = {
+          ...prev,
+          organizationName: updatedCompany.name || prev.organizationName,
+          company: updatedCompany,
+          businessDetails: { ...(prev.businessDetails || {}), logo: updatedCompany.logo || '' },
+        };
+        try { localDb.saveSession?.(auth.session); } catch (_) { /* ignore */ }
+      }
+      return res;
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not update company' };
+    }
   });
 
   // ─── POS Management / Admin IPC Handlers ──────────────────────────────────
@@ -3844,96 +3702,6 @@ function registerIpc() {
   });
 
   /** Page through GET /api/pos/sales (same as Flutter loadSales). */
-  async function fetchAllCloudSales(token) {
-    const all = [];
-    for (let page = 1; page <= 50; page += 1) {
-      const res = await posApi.listSales(token, `page=${page}&limit=200`);
-      if (!res?.success) break;
-      const raw = res.data;
-      const chunk = Array.isArray(raw)
-        ? raw
-        : Array.isArray(raw?.sales)
-          ? raw.sales
-          : Array.isArray(raw?.data)
-            ? raw.data
-            : Array.isArray(raw?.items)
-              ? raw.items
-              : [];
-      if (!chunk.length) break;
-      for (const row of chunk) {
-        if (row && typeof row === 'object') all.push(row);
-      }
-      if (chunk.length < 200) break;
-    }
-    return all;
-  }
-
-  /**
-   * Merge local + cloud sales by id and invoice so local-sale-* rows do not
-   * double-count against the same cloud invoice (matches Flutter intent).
-   */
-  function mergeSalesByIdAndInvoice(localRows, remoteRows) {
-    const byKey = new Map();
-    const invToKey = new Map();
-    const put = (sale) => {
-      if (!sale || typeof sale !== 'object') return;
-      const id = String(sale.id || sale._id || '').trim();
-      const inv = String(sale.invoiceNumber || sale.orderNumber || '')
-        .trim()
-        .toLowerCase();
-      if (inv && invToKey.has(inv)) {
-        byKey.delete(invToKey.get(inv));
-      }
-      const key = id || (inv ? `inv:${inv}` : `row:${Math.random()}`);
-      byKey.set(key, sale);
-      if (inv) invToKey.set(inv, key);
-    };
-    for (const s of localRows || []) put(s);
-    for (const s of remoteRows || []) put(s); // remote wins on same invoice/id
-    return [...byKey.values()].sort((a, b) => {
-      const da = Date.parse(a.createdAt || a.date || 0) || 0;
-      const db = Date.parse(b.createdAt || b.date || 0) || 0;
-      return db - da;
-    });
-  }
-
-  /** Pull cloud sales into local_sales so desktop Sales matches Flutter. */
-  async function pullSalesFromCloud(session) {
-    const token = session?.accessToken || '';
-    if (!token) {
-      return { success: false, message: 'Not authenticated', imported: 0 };
-    }
-    let remote = [];
-    try {
-      remote = await fetchAllCloudSales(token);
-    } catch (err) {
-      return {
-        success: false,
-        message: err.message || 'Failed to fetch cloud sales',
-        imported: 0,
-      };
-    }
-    masterSqlite.reloadFromDiskSafe();
-    let imported = 0;
-    for (const sale of remote) {
-      try {
-        if (masterSqlite.upsertLocalSaleFromCloud(sale)) imported += 1;
-      } catch (err) {
-        console.warn('[sales] upsert cloud sale failed:', err.message);
-      }
-    }
-    const merged = filterRecordsForUser(
-      session.user,
-      mergeSalesByIdAndInvoice(masterSqlite.listAllLocalSales(), remote)
-    );
-    return {
-      success: true,
-      imported,
-      total: merged.length,
-      data: { sales: merged },
-    };
-  }
-
   ipcMain.handle('pos:listLocalSales', async () => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
@@ -3946,60 +3714,88 @@ function registerIpc() {
     };
   });
 
-  ipcMain.handle('pos:pullSalesFromCloud', async () => {
-    const auth = requireAuth();
-    if (!auth.ok) return auth.result;
-    try {
-      return await pullSalesFromCloud(auth.session);
-    } catch (err) {
-      return { success: false, message: err.message || 'Failed to pull sales', imported: 0 };
-    }
-  });
-
   ipcMain.handle('pos:listSales', async (_event, paramsString) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
-      // LOCAL-ONLY — never pull on list. Use pos:pullSalesFromCloud on Get.
-      masterSqlite.reloadFromDiskSafe();
-      const localSales = filterRecordsForUser(auth.session.user, masterSqlite.listAllLocalSales());
-      return { success: true, data: localSales };
-    } catch (err) {
-      return { success: false, message: err.message || 'Failed to list sales' };
-    }
+      const result = await onlineSales(auth).list(paramsString);
+      result.data = filterRecordsForUser(auth.session.user, result.data);
+      // Cost is not included on API invoice lines. Use the catalog for the register estimate.
+      const costs = new Map(masterSqlite.listProducts().map(p => [p.id, p.costPrice ?? p.cost_price]));
+      for (const sale of result.data) {
+        for (const item of sale.items || []) item.costPrice ??= costs.get(item.productId);
+      }
+      return result;
+    } catch (err) { return { success: false, message: err.message }; }
   });
 
   ipcMain.handle('pos:getSale', async (_event, id) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
-      masterSqlite.reloadFromDiskSafe();
-      const localSales = masterSqlite.listAllLocalSales();
-      const found = localSales.find(s => String(s.id) === String(id));
-      if (found) return { success: true, data: found };
-      return { success: false, message: 'Sale not found locally' };
-    } catch (err) {
-      return { success: false, message: err.message || 'Error getting sale' };
-    }
+      const row = await onlineSales(auth).get(id);
+      if (!filterRecordsForUser(auth.session.user, [row]).length) throw Error('Sale outside your location.');
+      return { success: true, data: row };
+    } catch (err) { return { success: false, message: err.message }; }
+  });
+
+  ipcMain.handle('pos:updateSale', async (_event, { id, body }) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      const row = await onlineSales(auth).get(id);
+      if (!filterRecordsForUser(auth.session.user, [row]).length) throw Error('Sale outside your location.');
+      if (row.updatedAt !== body.expectedUpdatedAt) throw Error('This invoice changed. Refresh Sales and try again.');
+      const result = await posApi.updateSale(auth.session.accessToken, id, body);
+      if (!result.success) return result;
+      const sale = result.data;
+      if (sale?.id !== id || sale.companyId !== row.companyId) throw Error('Refresh Sales to verify the update.');
+      try {
+        masterSqlite.applyConfirmedSaleStock(row.items, 1);
+        masterSqlite.applyConfirmedSaleStock(sale.items);
+        const reference = row.invoiceNumber || id;
+        masterSqlite.reverseLedgerForReference(reference, 'Edited sale ' + reference);
+        const entries = buildSaleLedgerEntries({ ...sale, payments: body.payments }, auth);
+        masterSqlite.addCustomerLedgerEntries(entries.map(e => ({ ...e, reference })));
+      } catch (err) { console.warn('Refresh catalog and customer balances after edit', err.message); }
+      return result;
+    } catch (err) { return { success: false, message: err.message }; }
   });
 
   ipcMain.handle('pos:voidSale', async (_event, { id, body }) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
-    
     try {
-      // Undo the customer's points / store credit / account movements for this sale
-      masterSqlite.reloadFromDiskSafe();
-      const sale = masterSqlite.listAllLocalSales().find((s) => String(s.id) === String(id));
-      if (sale) {
-        masterSqlite.reverseLedgerForReference(sale.invoiceNumber || sale.id, `Voided sale ${sale.invoiceNumber || sale.id}`);
+      const row = await onlineSales(auth).get(id);
+      if (!filterRecordsForUser(auth.session.user, [row]).length) throw Error('Sale outside your location.');
+      const result = await posApi.voidSale(auth.session.accessToken, encodeURIComponent(id), body);
+      if (result.success) {
+        try {
+          masterSqlite.applyConfirmedSaleStock(row.items, 1);
+          masterSqlite.reverseLedgerForReference(row.invoiceNumber || id, 'Voided sale ' + row.invoiceNumber);
+        } catch (err) { console.warn('Refresh the catalog after void', err.message); }
       }
-      // Delete from local SQLite database
-      masterSqlite.deleteLocalSale(id);
-      return { success: true, message: 'Sale deleted from local database' };
-    } catch (err) {
-      return { success: false, message: err.message || 'Error deleting sale from local database' };
-    }
+      return result;
+    } catch (err) { return { success: false, message: err.message }; }
+  });
+
+  ipcMain.handle('pos:deleteSale', async (_event, id) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      const row = await onlineSales(auth).get(id);
+      if (!filterRecordsForUser(auth.session.user, [row]).length) throw Error('Sale outside your location.');
+      const result = await posApi.deleteSale(auth.session.accessToken, id);
+      if (result.success) {
+        try {
+          if (row.status === 'Completed') {
+            masterSqlite.applyConfirmedSaleStock(row.items, 1);
+            masterSqlite.reverseLedgerForReference(row.invoiceNumber || id, 'Deleted sale ' + row.invoiceNumber);
+          }
+        } catch (err) { console.warn('Refresh the catalog after delete', err.message); }
+      }
+      return result;
+    } catch (err) { return { success: false, message: err.message }; }
   });
 
   ipcMain.handle('pos:deleteAllSales', async () => {
@@ -4319,18 +4115,7 @@ function registerIpc() {
   ipcMain.handle('sales:getOrders', async (_event, params) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
-    try {
-      masterSqlite.reloadFromDiskSafe();
-      const localSales = masterSqlite.listAllLocalSales();
-      return {
-        success: true,
-        offline: true,
-        data: { data: localSales, pagination: { total: localSales.length, pages: 1 } },
-      };
-    } catch (err) {
-      console.warn('[sales:getOrders] local read failed', err.message);
-      return { success: false, message: err.message || 'Failed to list orders' };
-    }
+    return salesApi.getOrders(auth.session.accessToken, params);
   });
 
   ipcMain.handle('sales:createOrder', async (_event, data) => {
@@ -4465,12 +4250,11 @@ function registerIpc() {
 
   // ─── Offline sync status (pending queue counts) ───────────────────────────
   handle('pos:getSyncStatus', () => {
-    const sales = localDb.getSalesQueue();
     const returns = localDb.getReturnsQueue();
     const shifts = localDb.getShiftsQueue();
     const accountsPending = localDb.getPendingAccounts({ retryFailed: true }).length;
     const accountsFailed = localDb.getAccountsQueue().filter((r) => String(r.syncStatus).toLowerCase() === 'failed').length;
-    const total = sales.length + returns.length + shifts.length;
+    const total = returns.length + shifts.length;
     let catalogPending = 0;
     let catalogFailed = 0;
     try {
@@ -4482,7 +4266,6 @@ function registerIpc() {
     return {
       success: true,
       data: {
-        pendingSales: sales.length,
         pendingReturns: returns.length,
         pendingShifts: shifts.length,
         accountsPending,
@@ -4502,6 +4285,9 @@ function registerIpc() {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
+      if (!localDb.getPendingAccounts({ retryFailed: !!payload.retryFailed }).length) {
+        return { success: true, pushed: 0, skipped: 0, failed: 0, results: [] };
+      }
       const online = await posApi.checkConnectivity(auth.session.accessToken);
       if (!online?.online) {
         return { success: false, offline: true, message: online?.message || 'Offline', pushed: 0, failed: 0 };

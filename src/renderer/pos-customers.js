@@ -167,10 +167,14 @@ function renderCustomerKpis() {
 }
 
 function filteredCustomers() {
-  const q = custState.query.trim().toLowerCase();
+  const matches = partySearch(custState.query);
+  const optical = opticalCustomersMode();
   let rows = custState.rows.filter((r) => {
-    const rx = opticalCustomersMode() && window.OpticalProfile ? window.OpticalProfile.summary(r.opticalProfile) : '';
-    if (q && ![r.name, r.phone, r.email, r.companyName, r.customerNumber, rx, opticalCustomersMode() ? r.opticalProfile?.doctorName : ''].some((v) => String(v || '').toLowerCase().includes(q))) return false;
+    const rx = optical && window.OpticalProfile ? window.OpticalProfile.summary(r.opticalProfile) : '';
+    if (!matches([
+      r.name, r.email, r.companyName, r.company, r.customerNumber, r.code,
+      r.taxId, r.address, r.city, r.notes, rx, optical ? r.opticalProfile?.doctorName : '',
+    ], [r.phone, r.mobile, r.alternatePhone])) return false;
     const b = r.balances || {};
     if (custState.filter === 'owes') return money(b.accountBalance) > 0.009;
     if (custState.filter === 'credit') return money(b.storeCredit) > 0.009;
@@ -463,7 +467,7 @@ async function openCustomerForm(existing) {
       previewNumber = next?.data?.customerNumber || previewNumber;
     } catch (_) { /* backend still generates the ID on save */ }
   }
-  const receivableValue = money(c.balances?.accountBalance ?? c.receivableAmount ?? c.openingReceivable) || '';
+  const receivableValue = money(c.receivableAmount ?? c.openingReceivable) || '';
   const opticalForm = opticalCustomersMode() && window.OpticalProfile;
   const overlay = custModal({
     title: isNew ? 'New customer' : `Edit ${c.name}`,
@@ -471,7 +475,7 @@ async function openCustomerForm(existing) {
     body: `
       <div class="cust-form-grid">
         <label>Client ID<input id="cf-id" value="${custEsc(previewNumber || 'Auto-generated')}" readonly /></label>
-        <label>Receivable amount<input id="cf-receivable" type="number" min="0" step="0.01" value="${custEsc(receivableValue)}" placeholder="0.00" /></label>
+        <label>Opening receivable<input id="cf-receivable" type="number" min="0" step="0.01" value="${custEsc(receivableValue)}" placeholder="0.00" /></label>
         <label class="span2">Full name *<input id="cf-name" value="${custEsc(c.name || '')}" /></label>
         <label>Phone<input id="cf-phone" value="${custEsc(c.phone || '')}" /></label>
         <label>Email<input id="cf-email" type="email" value="${custEsc(c.email || '')}" /></label>
@@ -504,7 +508,7 @@ async function openCustomerForm(existing) {
         creditLimit: Number(val('#cf-limit')) || 0,
         creditPolicy: val('#cf-policy'),
         notes: val('#cf-notes'),
-        receivableAmount,
+        ...(isNew || receivableAmount !== Number(receivableValue) ? { receivableAmount } : {}),
       };
       if (opticalForm) patch.opticalProfile = window.OpticalProfile.readForm(root);
       if (!patch.name) return 'Customer name is required.';

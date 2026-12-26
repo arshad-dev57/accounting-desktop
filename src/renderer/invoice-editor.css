@@ -1,0 +1,52 @@
+#new-invoice,#invoice-editor button {border:1px solid #b3d6ff;background:white;color:#087bed;font:600 14px system-ui;border-radius:5px;cursor:pointer;padding:7px 14px}
+#invoice-editor {position:fixed;inset:0;margin:0;padding:0;border:0;width:100vw;height:100vh;max-width:none;max-height:none;background:#f4f4f5;color:#1e2c40;font:14px/1.4 system-ui}
+#invoice-editor form {height:100%;display:flex;flex-direction:column}
+#invoice-editor header,#invoice-editor footer {display:flex;align-items:center;background:white;gap:12px;padding:15px 2.6%;border-block:1px solid #ddd}
+#invoice-editor header {font-size:20px;font-weight:700}
+#invoice-editor header span {margin-right:auto;color:#738094;font-size:14px;font-weight:500}
+#invoice-editor main {display:block;overflow:auto;flex:1;min-height:0}
+#invoice-editor .ie-party {display:grid;grid-template-columns:repeat(2,minmax(210px,18%)) 1fr;gap:18px;padding:30px 2%}
+#invoice-editor .ie-meta {grid-column:3;grid-row:1 / span 2;justify-self:end;min-width:300px}
+#invoice-editor .ie-meta div {display:flex;justify-content:space-between;gap:20px;color:#7b8493;padding:9px}
+#invoice-editor .ie-meta b {font-weight:500;color:#182638;border-bottom:1px solid #ddd;min-width:155px}
+#invoice-editor label {display:block;color:#667286;font-weight:500}
+#invoice-editor :is(input,select,textarea) {font:inherit;color:#1c283b;width:100%;padding:10px;border:1px solid #cfd3d8;background:white;border-radius:5px}
+#invoice-editor textarea {resize:vertical;min-height:84px}
+#invoice-editor .ie-party textarea:first-of-type {grid-column:1}
+#invoice-editor small {color:#009d8c;font-size:12px}
+#invoice-editor table {width:100%;min-width:845px;border-collapse:collapse;table-layout:fixed;background:#fff}
+#invoice-editor :is(th,td) {border:1px solid #ddd;height:42px;text-align:right;padding:4px 8px}
+#invoice-editor th,#invoice-editor tfoot {color:#294769;font-size:13px;font-weight:600;text-transform:uppercase}
+#invoice-editor th:first-child,#invoice-editor td:first-child {width:5%;text-align:center}
+#invoice-editor th:nth-child(2),#invoice-editor td:nth-child(2) {width:40%;text-align:left}
+#invoice-editor tbody tr:nth-child(odd) {background:#fafafd}
+#invoice-editor tbody tr:focus-within {background:#eef4fc}
+#invoice-editor td :is(input,select) {padding:5px 2px;background:transparent;border:0;border-radius:0}
+#invoice-editor input[type=number] {text-align:right;appearance:textfield}
+#invoice-editor input::-webkit-inner-spin-button {appearance:none}
+#invoice-editor .ie-link {padding:4px 7px;border:0;background:none}
+#invoice-editor .ie-bottom {display:flex;justify-content:space-between;gap:20px;padding:26px 3%}
+#invoice-editor .ie-bottom section {width:min(46%,430px)}
+#invoice-editor .ie-costs label,.ie-payment {display:flex;gap:10px;align-items:center;margin-bottom:9px}
+#invoice-editor .ie-costs label {justify-content:end}
+#invoice-editor .ie-costs input {width:115px}
+#invoice-editor .ie-costs strong {display:block;text-align:right;font-size:19px}
+#invoice-editor footer output {margin-right:auto;color:#b92936}
+#invoice-editor button[type=submit] {background:#1585f6;color:white;border-color:#1585f6;min-width:125px}
+#invoice-editor button:hover,#new-invoice:hover {filter:brightness(.94)}
+#invoice-editor .ie-results {position:fixed;max-height:225px;overflow:auto;background:white;padding:4px;box-shadow:0 6px 20px #1234;border-radius:6px;z-index:2}
+#invoice-editor .ie-results button {display:block;width:100%;text-align:left;border:none;color:#253a51;font-size:13px;font-weight:500}
+#invoice-editor .ie-results button.active {background:#e1f0ff}
+#invoice-editor :focus-visible {outline:2px solid #1689fe}
+#invoice-editor .ie-offer {display:block;padding:0 2px 3px;line-height:1.55;color:#3c638a}
+#invoice-editor .ie-offer:empty {display:none}
+#invoice-editor .ie-offer.applied {color:#027657;font-weight:650}
+#invoice-editor.ie-view :disabled {opacity:1;-webkit-text-fill-color:#24394f}
+#invoice-editor.ie-view main button,#invoice-editor.ie-view [name=copies],#invoice-editor.ie-view label:has([name=copies]) {display:none}
+#invoice-editor.ie-view footer output {color:#45647c}
+#invoice-editor footer {flex-wrap:wrap}
+#invoice-editor .ie-delivery-box {margin:14px 0;padding:12px;border:1px solid #dbe3ee;border-radius:8px;background:#f8fafc}
+#invoice-editor .ie-delivery-box h4 {margin:0 0 10px;font-size:13px;font-weight:700;color:#1e2c40}
+#invoice-editor .ie-delivery-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+#invoice-editor .ie-delivery-grid label {font-size:12px}
+#invoice-editor .ie-delivery-grid input {margin-top:4px;padding:8px 10px}

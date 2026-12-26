@@ -2608,6 +2608,9 @@
         color: var(--rest-green-deep);
       }
     </style>
+    <link rel="stylesheet" href="./sale-register.css" />
+  <link rel="stylesheet" href="./invoice-editor.css">
+  <link rel="stylesheet" href="./item-form.css">
   </head>
   <body>
     <div class="app-layout">
@@ -2682,6 +2685,9 @@
           <button class="tab-btn" data-tab="accounts">
             <span>Accounts</span>
           </button>
+          <button class="tab-btn" data-tab="company">
+            <span>Company</span>
+          </button>
           <button class="tab-btn" data-tab="settings">
             <span>Settings</span>
           </button>
@@ -2699,6 +2705,7 @@
                   <div class="search-row">
                     <input type="text" class="inp-search" id="product-search" placeholder="Search by name, SKU or category..." />
                     <input type="text" class="inp-scan" id="barcode-scan-box" data-pos-scan="1" autocomplete="off" placeholder="Scan barcode / QR..." />
+                    <button type="button" class="btn-add-customer-inline" id="btn-add-item-sale" title="Create and save new item">+ Add Item</button>
                   </div>
                   <div class="scan-status" id="barcode-scan-status">
                     <span class="scan-dot"></span>
@@ -2722,6 +2729,7 @@
               <div class="cart-pane">
                 <div class="cart-header">
                   <h3>Cart (<span id="cart-qty-count">0</span> items)</h3>
+                  <button type="button" id="new-invoice">＋ New Invoice</button>
                   <button class="btn-clear-cart" id="btn-clear-cart" style="display:none;">Clear</button>
                 </div>
                 <div id="cart-held-banner">Resuming held sale — checkout ke baad yeh held list se hat jayegi</div>
@@ -2903,7 +2911,7 @@
               <div class="cust-layout">
                 <div class="cust-list-card">
                   <div class="cust-toolbar">
-                    <input type="search" class="inp-search" id="cust-search" placeholder="Search name, phone, email…" autocomplete="off" />
+                    <input type="search" class="inp-search" id="cust-search" placeholder="Name, phone, email, customer no.…" autocomplete="off" />
                     <div class="chip-row" id="cust-filters">
                       <button type="button" class="chip active" data-filter="all">All</button>
                       <button type="button" class="chip" data-filter="owes">Owes money</button>
@@ -2958,7 +2966,7 @@
               <div class="cust-layout" id="supp-list-layout">
                 <div class="cust-list-card" style="flex:1;">
                   <div class="cust-toolbar">
-                    <input type="search" class="inp-search" id="supp-search" placeholder="Search suppliers…" autocomplete="off" />
+                    <input type="search" class="inp-search" id="supp-search" placeholder="Name, phone, code, city…" autocomplete="off" />
                     <div class="chip-row" id="supp-filters">
                       <button type="button" class="chip active" data-filter="all">All</button>
                       <button type="button" class="chip" data-filter="active">Active</button>
@@ -3042,69 +3050,55 @@
           <!-- ─── SALES REGISTER ──────────────────────────────── -->
           <div class="view-panel" id="tab-sales">
             <div class="panel-content sales-page">
-              <div class="panel-header sales-page-head">
-                <div>
-                  <h2>Sales register</h2>
-                  <p class="sales-page-sub">Invoice register with item, cost and profit detail</p>
-                </div>
-                <div class="mod-head-actions">
-                  <button class="btn-nav-action ghost" id="btn-sales-print" type="button">🖨 Print</button>
-                  <button class="btn-nav-action ghost" id="btn-sales-pdf" type="button">PDF</button>
-                  <button class="btn-nav-action ghost" id="btn-sales-whatsapp" type="button" data-whatsapp-action style="display:none;background:#128C7E;color:#fff;border-color:#128C7E;">WhatsApp</button>
-                  <button class="btn-nav-action danger" id="btn-sales-delete-all" type="button">Delete all</button>
-                </div>
+              <div class="sr-bar">
+                <label><span data-icon="search"></span><input id="sales-search" placeholder="Search Transactions" type="search"></label>
+                <button class="sr-pill blue" data-go="customers" title="Customers" aria-label="Customers">＋</button>
+                <button id="btn-sales-refresh" title="Refresh sales" data-icon="refresh"></button>
               </div>
-              <div class="embed-kpi sales-kpi-row">
-                <div class="kpi"><span>Invoices</span><b id="sales-kpi-count">0</b></div>
-                <div class="kpi"><span>Gross sales</span><b id="sales-kpi-total">PKR 0.00</b></div>
-                <div class="kpi"><span>Est. profit</span><b id="sales-kpi-profit">PKR 0.00</b></div>
-                <div class="kpi"><span>Credit sales</span><b id="sales-kpi-credit">PKR 0.00</b></div>
+              <div class="sr-heading">
+                <button popovertarget="sr-views">Sale Invoices <span>⌄</span></button>
+                <div id="sr-views" popover class="sr-pop">
+                  <button data-go="sales">Sale Invoices</button>
+                  <button data-go="held">Held Sales</button>
+                  <button data-go="returns">Returns</button>
+                </div>
+                <button data-go="settings" title="Print settings" data-icon="gear"></button>
               </div>
-              <div class="data-panel sales-register-panel">
-                 <div class="sales-toolbar">
-                   <input id="sales-search" type="text" placeholder="Search invoice, customer, item, SKU…" />
-                   <input id="sales-date-from" type="date" />
-                   <span class="sales-range-sep">–</span>
-                   <input id="sales-date-to" type="date" />
-                   <select id="sales-page-size" title="Rows per page">
-                     <option value="10">10 / page</option>
-                     <option value="25" selected>25 / page</option>
-                     <option value="50">50 / page</option>
-                     <option value="100">100 / page</option>
-                   </select>
-                   <label class="sales-select-all"><input type="checkbox" id="sales-select-all" /> Select all</label>
-                   <span class="settings-muted" style="font-size:12px;">Selected: <b id="sales-selected-count">0</b></span>
-                 </div>
-                 <div id="sales-list-table" class="sales-table-wrap"></div>
+              <div class="sr-filters">
+                Filter by
+                <div><select id="sr-period" aria-label="Period">
+                  <option>This Month</option><option>Last Month</option><option>Today</option><option>This Year</option><option>All Dates</option><option>Custom</option>
+                </select><input id="sales-date-from" aria-label="From" type="date"> To <input id="sales-date-to" aria-label="To" type="date"></div>
+                <select id="sr-firm" aria-label="Firm"><option value="">All Firms</option></select>
+                <select id="sr-user" aria-label="User"><option value="">All Users</option></select>
+              </div>
+              <div class="sr-summary">
+                <div class="sr-card">
+                  <aside id="sr-trend"></aside>
+                  Total Sales Amount<strong id="sales-kpi-total">—</strong>
+                  Received: <b id="sales-kpi-paid">—</b> <i></i> Balance: <b id="sales-kpi-credit">—</b>
+                </div>
+                <div id="sr-stats" hidden>Invoices <b id="sales-kpi-count"></b> · Est. profit <b id="sales-kpi-profit"></b></div>
+              </div>
+              <section class="sr-register">
+                <div class="sr-tools">
+                  <strong>Transactions</strong>
+                  <button id="btn-sales-share">Share (<span id="sales-selected-count">0</span>)</button>
+                  <button id="btn-sales-whatsapp" data-whatsapp-action style="display:none">WhatsApp</button>
+                  <button id="sr-find" title="Search transactions" data-icon="search"></button>
+                  <button id="sr-chart" title="Show invoice count and profit" data-icon="chart"></button>
+                  <button id="sr-export" title="Export CSV for Excel">CSV</button>
+                  <button id="btn-sales-pdf" title="Save PDF">PDF</button>
+                  <button id="btn-sales-print" title="Print" data-icon="printer"></button>
+                </div>
+                <div id="sales-list-table" class="sales-table-wrap"></div>
+                <footer><label><input type="checkbox" id="sales-select-all"> Select all</label>
+                 <select id="sales-page-size" title="Rows per page">
+                 <option value="10">10 / page</option><option value="25" selected>25 / page</option>
+                 <option value="50">50 / page</option><option value="100">100 / page</option></select>
                  <div id="sales-pagination" class="sales-pagination"></div>
-               </div>
-
-               <!-- ─── SALE DETAIL MODAL ────────────────────────────── -->
-               <div id="sale-detail-modal" class="sale-detail-overlay" style="display:none;">
-                 <div class="sale-detail-box">
-                   <div class="sale-detail-head">
-                     <div>
-                       <h3>Sale details</h3>
-                       <p id="detail-invoice-sub" class="sale-detail-sub"></p>
-                     </div>
-                     <button id="sale-detail-close" type="button" class="modal-close-btn" aria-label="Close">✕</button>
-                   </div>
-                   <div class="sale-detail-meta">
-                     <div><span>Invoice</span><b id="detail-invoice">—</b></div>
-                     <div><span>Date</span><b id="detail-date">—</b></div>
-                     <div><span>Customer</span><b id="detail-customer">—</b></div>
-                     <div><span>Payment</span><b id="detail-payment">—</b></div>
-                     <div><span>Total</span><b id="detail-total">PKR 0.00</b></div>
-                   </div>
-                   <div id="sale-detail-body"></div>
-                   <div class="sale-detail-actions">
-                     <button class="btn-nav-action accent" id="btn-detail-print" type="button">🖨 Print</button>
-                     <button class="btn-nav-action ghost" id="btn-detail-pdf" type="button">📄 PDF</button>
-                     <button class="btn-nav-action ghost" id="btn-detail-whatsapp" type="button" data-whatsapp-action style="display:none;background:#128C7E;color:#fff;border-color:#128C7E;">WhatsApp</button>
-                     <button class="btn-nav-action danger" id="btn-detail-delete" type="button">Delete</button>
-                   </div>
-                 </div>
-               </div>
+                </footer>
+              </section>
             </div>
           </div>
 
@@ -3177,6 +3171,55 @@
           </div>
 
           <!-- ─── T6: SETTINGS VIEW ──────────────────────────────── -->
+          <!-- ─── COMPANY PROFILE VIEW ──────────────────────────────── -->
+          <div class="view-panel" id="tab-company">
+            <div style="max-width:760px;margin:20px auto;padding:0 16px 32px;">
+              <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:20px;margin-bottom:14px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+                <div style="position:relative;width:72px;height:72px;flex-shrink:0;">
+                  <img id="comp-logo-img" alt="Company Logo" style="width:72px;height:72px;border-radius:14px;object-fit:cover;border:1px solid #e2e8f0;display:none;" />
+                  <div id="comp-logo-fallback" style="width:72px;height:72px;border-radius:14px;background:#e0f2fe;color:#014582;font-size:26px;font-weight:800;display:flex;align-items:center;justify-content:center;">C</div>
+                </div>
+                <div style="flex:1;min-width:180px;">
+                  <h2 id="comp-head-name" style="margin:0 0 4px;font-size:20px;color:#0f172a;">Company</h2>
+                  <p id="comp-head-email" style="margin:0;color:#64748b;font-size:13px;">—</p>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <input type="file" id="comp-logo-file" accept="image/png,image/jpeg,image/webp" class="hidden" />
+                  <button type="button" id="comp-logo-pick" class="btn-add-customer-inline" style="display:none;">Upload Logo</button>
+                  <button type="button" id="comp-logo-clear" class="btn-nav-action ghost" style="display:none;color:#dc2626;">Remove</button>
+                  <button type="button" id="comp-edit-btn" class="btn-add-customer-inline">Edit</button>
+                  <button type="button" id="comp-cancel-btn" class="btn-nav-action ghost" style="display:none;">Cancel</button>
+                </div>
+              </div>
+
+              <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:20px;margin-bottom:14px;">
+                <h3 style="margin:0 0 14px;font-size:15px;color:#0f172a;">Company Details</h3>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+                  <div><label class="pf-label">Company Name *</label><input id="comp-name" class="pf-input" disabled /></div>
+                  <div><label class="pf-label">Email</label><input id="comp-email" type="email" class="pf-input" disabled /></div>
+                  <div><label class="pf-label">Phone</label><input id="comp-phone" class="pf-input" disabled /></div>
+                  <div><label class="pf-label">Website</label><input id="comp-website" class="pf-input" disabled /></div>
+                  <div><label class="pf-label">Tax Registration #</label><input id="comp-tax" class="pf-input" disabled /></div>
+                  <div><label class="pf-label">Business Type</label><input id="comp-biztype" class="pf-input" disabled /></div>
+                  <div style="grid-column:1/-1;"><label class="pf-label">Address</label><input id="comp-address" class="pf-input" disabled /></div>
+                </div>
+                <p id="comp-status-msg" style="margin:10px 0 0;font-size:13px;color:#64748b;"></p>
+                <div id="comp-save-row" style="margin-top:14px;display:none;justify-content:flex-end;">
+                  <button type="button" id="comp-save-btn" class="btn-add-custom" style="padding:10px 22px;">Save Company</button>
+                </div>
+              </div>
+
+              <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:20px;">
+                <h3 style="margin:0 0 10px;font-size:15px;color:#0f172a;">Workspace & Plan</h3>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;font-size:13px;">
+                  <div><span style="color:#64748b;">POS Mode:</span> <b id="comp-pos-mode">—</b></div>
+                  <div><span style="color:#64748b;">Plan:</span> <b id="comp-plan">—</b></div>
+                  <div><span style="color:#64748b;">Status:</span> <b id="comp-plan-status">—</b></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="view-panel" id="tab-settings">
             <div class="panel-content">
               <div class="panel-header" style="margin-bottom:16px;">
@@ -3193,7 +3236,7 @@
                   </button>
                   <button type="button" class="settings-nav-btn" data-settings-section="numbers">
                     Invoice numbers
-                    <small>Receipt serial sequence</small>
+                    <small>Company sale sequence</small>
                   </button>
                   <button type="button" class="settings-nav-btn" data-settings-section="stock">
                     Stock
@@ -3238,7 +3281,7 @@
                         </label>
                         <p id="settings-auto-print-help">Checkout ke baad selected print type auto print hogi.</p>
                       </div>
-                      <p class="settings-muted" style="margin:14px 0 0;">Sale ke baad kya print hoga — receipt ya A4 report.</p>
+                      <p class="settings-muted" style="margin:14px 0 0;">Sale ke baad kya print hoga — receipt ya A4/A5 report.</p>
                       <div class="sale-print-mode-grid" id="sale-print-mode-options">
                         <label class="sale-print-mode-card active">
                           <input type="radio" name="sale-print-mode" value="receipt" checked />
@@ -3251,10 +3294,16 @@
                           <input type="radio" name="sale-print-mode" value="report" />
                           <span>
                             <b>Report</b>
-                            <small>A4 printer par invoice/report, Settings → Reports wala format.</small>
+                            <small>A4 or A5 invoice, Settings → Reports wala format.</small>
                           </span>
                         </label>
                       </div>
+                      <label style="display:flex;align-items:center;gap:12px;margin-top:16px;font-weight:600">Report paper size
+                        <select id="report-paper-size" class="pf-input" style="width:auto">
+                          <option value="A4">A4 · 210 × 297 mm</option>
+                          <option value="A5">A5 · 148 × 210 mm</option>
+                        </select>
+                      </label>
                       <p class="settings-muted" id="sale-print-mode-status" style="margin-top:8px;font-size:12px;"></p>
                       <div class="settings-actions">
                         <button class="btn-add-custom" id="btn-save-settings" type="button">Save print settings</button>
@@ -3458,20 +3507,20 @@
                   <section class="settings-section" id="settings-section-numbers" data-settings-section="numbers">
                     <div class="settings-section-head">
                       <h3>Invoice numbers</h3>
-                      <p>Sale ke baad jo receipt number milta hai (e.g. INV000001).</p>
+                      <p>New sales on desktop and mobile share one sequence for this company.</p>
                     </div>
                     <div class="settings-card" id="invoice-serial-card">
                       <div class="settings-card-head">
                         <h3>Invoice / receipt serial</h3>
-                        <span class="settings-tag local">This PC</span>
+                        <span class="settings-tag local">Company · Desktop &amp; mobile</span>
                       </div>
                       <p class="settings-muted">
-                        Prefix aur next number yahan set karein. Har nayi sale next number use karti hai.
+                        Leave the prefix blank and set digits to 1 for 1, 2, 3… Only new sales use this series.
                       </p>
                       <div class="invoice-serial-grid">
                         <label>
                           <span>Prefix</span>
-                          <input type="text" id="inv-serial-prefix" maxlength="12" placeholder="INV" />
+                          <input type="text" id="inv-serial-prefix" maxlength="12" placeholder="Optional" />
                         </label>
                         <label>
                           <span>Next number</span>
@@ -3482,13 +3531,13 @@
                           <input type="number" id="inv-serial-pad" min="1" max="12" step="1" />
                         </label>
                         <div class="invoice-serial-preview">
-                          <span>Next receipt will be</span>
-                          <b id="inv-serial-preview">INV000001</b>
+                          <span>Next invoice preview</span>
+                          <b id="inv-serial-preview">—</b>
                         </div>
                       </div>
                       <div class="settings-actions">
                         <button class="btn-add-custom" id="btn-save-invoice-serial" type="button">Save serial settings</button>
-                        <button class="btn-add-custom" id="btn-renumber-invoices" type="button" style="background:#0f766e;">Fix empty / temp invoices</button>
+                        <button class="btn-add-custom" id="btn-renumber-invoices" type="button" style="background:#0f766e;">Repair legacy local receipts only</button>
                       </div>
                       <p class="settings-muted" id="invoice-serial-status" style="margin-top:8px;font-size:12px;"></p>
                     </div>
@@ -4313,6 +4362,20 @@
             <span style="font-weight:800;color:var(--brand);" id="checkout-modal-total">PKR 0.00</span>
           </div>
 
+          <details id="invoice-extra" style="margin:10px 0;border:1px solid #dbe3ec;border-radius:10px;padding:12px">
+            <summary style="cursor:pointer;font-weight:600">Delivery, charges and invoice note</summary>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;font-size:12px">
+              <label>Transport Name<input class="pf-input" data-transport="Transport Name" type="text" /></label>
+              <label>Rider Name<input class="pf-input" data-transport="Rider Name" type="text" /></label>
+              <label>Delivery Date<input class="pf-input" data-transport="Delivery Date" type="date" /></label>
+              <label>Delivery Location<input class="pf-input" data-transport="Delivery Location" type="text" /></label>
+              <label>Contact Number<input class="pf-input" data-transport="Contact Number" type="tel" /></label>
+              <label>Shipping (PKR)<input class="pf-input" data-charge="shipping" type="number" step="0.01" placeholder="0.00" /></label>
+              <label>Packaging (PKR)<input class="pf-input" data-charge="packaging" type="number" step="0.01" placeholder="0.00" /></label>
+              <label>Adjustment (PKR)<input class="pf-input" data-charge="adjustment" type="number" step="0.01" placeholder="0.00" /></label>
+              <label style="grid-column:1/-1">Invoice note<input id="invoice-note" class="pf-input" /></label>
+            </div>
+          </details>
           <div class="checkout-tender" id="checkout-cash-received-panel">
             <div style="font-size:12px;font-weight:700;margin-bottom:8px;">Cash received from customer</div>
             <div class="checkout-tender-grid">
@@ -4341,7 +4404,7 @@
           <div style="margin-bottom:12px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
               <label style="font-size:12px;color:var(--muted);">Payments</label>
-              <button class="btn-clear-cart" id="btn-add-split-payment" style="background-color:rgba(1,69,130,0.1);color:var(--brand);padding:2px 8px;">+ Add Split</button>
+                  <button class="btn-clear-cart" id="btn-add-split-payment" style="background-color:rgba(1,69,130,0.1);color:var(--brand);padding:2px 8px;">+ Add Split</button>
             </div>
             <div class="payments-container" id="payments-split-list">
               <!-- Split payments rows -->
@@ -4440,23 +4503,29 @@
 
     <!-- ─── MODAL: RECEIPT ─────────────────────────────────────────── -->
     <div class="modal-overlay" id="modal-receipt">
-      <div class="modal-box receipt-modal-box">
-        <div class="modal-box-header">
-          <h3>Sale Complete</h3>
+      <div class="modal-box receipt-modal-box" style="border-radius:16px;padding:20px;">
+        <div class="modal-box-header" style="padding-bottom:12px;border-bottom:1px solid #e2e8f0;margin-bottom:14px;">
+          <div>
+            <h3 style="margin:0;font-size:18px;color:#0f172a;">Invoice &amp; Receipt</h3>
+            <span style="font-size:12px;color:#64748b;">Print, share PDF, or send on WhatsApp</span>
+          </div>
           <button class="modal-close-btn" id="btn-receipt-close">✕</button>
         </div>
 
         <div id="receipt-token-banner" class="hidden" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:10px 12px;background:#ecfdf5;border:1px solid #6ee7b7;border-radius:10px;font-size:13px;color:#065f46;"></div>
         
-        <div class="receipt-paper" id="receipt-paper-box">
+        <div class="receipt-paper" id="receipt-paper-box" style="border:1px solid #e2e8f0;border-radius:12px;background:#fff;">
           <!-- Receipt layout dynamically formatted -->
         </div>
 
-        <div style="display:flex;gap:10px;margin-top:16px;">
-          <button class="btn-nav-action ghost" style="flex:1;justify-content:center;background-color:var(--brand);color:white;" id="btn-receipt-print">Print Receipt</button>
-          <button class="btn-nav-action ghost" style="flex:1;justify-content:center;" id="btn-receipt-email">Send Email</button>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:16px;">
+          <button class="btn-nav-action" style="justify-content:center;background:#2563eb;color:#fff;border:none;border-radius:10px;padding:10px 12px;font-weight:600;" id="btn-receipt-print" type="button">Print</button>
+          <button class="btn-nav-action" style="justify-content:center;background:#128c7e;color:#fff;border:none;border-radius:10px;padding:10px 12px;font-weight:600;" id="btn-receipt-whatsapp" data-whatsapp-action type="button">WhatsApp PDF</button>
+          <button class="btn-nav-action ghost" style="justify-content:center;border-radius:10px;padding:10px 12px;font-weight:600;" id="btn-receipt-share" type="button">Share PDF</button>
+          <button class="btn-nav-action ghost" style="justify-content:center;border-radius:10px;padding:10px 12px;font-weight:600;" id="btn-receipt-pdf" type="button">Save PDF</button>
+          <button class="btn-nav-action ghost" style="justify-content:center;border-radius:10px;padding:10px 12px;font-weight:600;" id="btn-receipt-email" type="button">Email</button>
         </div>
-        <button class="btn-checkout" style="margin-top:12px;background-color:#10b981;" id="btn-receipt-new-sale">New Sale</button>
+        <button class="btn-checkout" style="margin-top:12px;background-color:#10b981;border-radius:10px;font-weight:700;" id="btn-receipt-new-sale">New Sale</button>
       </div>
     </div>
 
@@ -4548,7 +4617,7 @@
 
             <div class="prod-pane active" data-pane="basic">
               <div><label class="pf-label">Item Name *</label><input class="pf-input" id="pf-name" required placeholder="e.g., Cotton - Grade A" /></div>
-              <div><label class="pf-label">SKU</label><input class="pf-input" id="pf-sku" placeholder="Auto on save" /><div class="pf-hint">Leave blank to auto-generate locally</div></div>
+              <div><label class="pf-label">SKU *</label><input class="pf-input" id="pf-sku" placeholder="Auto on save" /><div class="pf-hint">Leave blank to auto-generate locally</div></div>
               <div class="pf-span" style="border:1px solid var(--line);border-radius:12px;padding:12px;background:#f8fafc;">
                 <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;">
                   <div>
@@ -4577,7 +4646,7 @@
                 <input class="pf-input" id="pf-qrCode" autocomplete="off" placeholder="Scan or auto-generate a QR number" style="margin-top:8px;" />
                 <div id="pf-qr-preview" style="margin-top:12px;padding:12px;border:1px dashed #cbd5e1;border-radius:10px;background:#fff;min-height:140px;display:flex;align-items:center;justify-content:center;"></div>
               </div>
-              <div><label class="pf-label">Item Type</label><select class="pf-select" id="pf-productType"><option value="Physical">Physical</option><option value="Service">Service</option><option value="Digital">Digital</option><option value="Raw Material">Raw Material</option></select></div>
+              <div><label class="pf-label">Product Type</label><select class="pf-select" id="pf-productType"><option>Finished Good</option><option>Raw Material</option><option>Service</option></select></div>
               <div id="pf-optical-wrap" style="display:none;">
                 <label class="pf-label">Optical item type</label>
                 <select class="pf-select" id="pf-opticalType">
@@ -4602,6 +4671,7 @@
                 <div class="pf-hint">Menu items use a recipe; ingredients are hidden from the POS grid.</div>
               </div>
               <div class="pf-check" id="pf-show-in-pos-wrap" style="display:none;"><input type="checkbox" id="pf-showInPos" checked /><label for="pf-showInPos">Show in POS</label></div>
+              <div class="pf-check" id="pf-track-wrap"><input type="checkbox" id="pf-trackInventory" checked /><label for="pf-trackInventory">Track stock</label></div>
               <div class="pf-check"><input type="checkbox" id="pf-isActive" checked /><label for="pf-isActive">Active</label></div>
               <div class="pf-span"><label class="pf-label">Description</label><textarea class="pf-textarea" id="pf-description" placeholder="Enter product description..."></textarea></div>
               <div class="pf-span"><label class="pf-label">Tags</label><input class="pf-input" id="pf-tags" placeholder="e.g., cotton, grade-a, raw-material" /></div>
@@ -4610,6 +4680,16 @@
             <div class="prod-pane" data-pane="pricing">
               <div><label class="pf-label">Cost Price *</label><input class="pf-input" id="pf-costPrice" type="number" min="0" step="0.01" placeholder="0.00" /></div>
               <div><label class="pf-label">Selling Price *</label><input class="pf-input" id="pf-sellingPrice" type="number" min="0" step="0.01" placeholder="0.00" /><div class="pf-hint" id="pf-price-unit-hint">Price per piece / unit</div></div>
+              <div class="pf-span" style="grid-column:1/-1;padding:14px;background:#eff6ff;border-radius:10px">
+                <label class="pf-check"><input type="checkbox" id="pf-wholesaleEnabled"> Enable wholesale pricing</label>
+                <div id="pf-wholesaleFields" hidden>
+                  <div style="display:flex;gap:16px;margin-top:10px">
+                    <label class="pf-label">Wholesale price<input id="pf-wholesalePrice" class="pf-input" type="number" step="0.01" min="0"></label>
+                    <label class="pf-label">Minimum wholesale quantity<input id="pf-minWholesaleQty" class="pf-input" type="number" step="any" min="0"></label>
+                  </div>
+                  <div class="pf-hint" id="pf-wholesaleHint"></div>
+                </div>
+              </div>
               <div><label class="pf-label">Landing Cost</label><input class="pf-input" id="pf-landingCost" type="number" min="0" step="0.01" placeholder="0.00" /></div>
               <div><label class="pf-label">Currency *</label><select class="pf-select" id="pf-currency"><option>PKR</option><option>USD</option><option>EUR</option><option>GBP</option><option>AUD</option></select></div>
               <div id="pf-tax-fields" class="pf-span" style="display:contents;">
@@ -4645,6 +4725,11 @@
                 <div id="pf-menu-price-preview" style="margin-top:10px;font-size:13px;font-weight:800;color:#15803d;">Price: —</div>
               </div>
 
+              <div class="pf-stock-fields pf-span" style="grid-column:1/-1">
+                <b>Units &amp; conversion</b>
+                <button type="button" id="pf-usePack" class="btn-add-custom">Sell in Pcs &amp; Packs</button>
+                <div id="pf-unitSummary" style="color:#007967;font-weight:600;margin-top:8px"></div>
+              </div>
               <div class="pf-stock-fields"><label class="pf-label">Stock Unit</label><select class="pf-select" id="pf-stockUnit"><option>Pcs</option><option>Kg</option><option>g</option><option>ml</option><option>Litre</option><option>Box</option><option>Meter</option><option>Packet</option><option>Bottle</option><option>Dozen</option><option>Pair</option><option>Set</option><option>Plate</option><option>Half Plate</option><option>Portion</option><option>Karhai</option></select></div>
               <div class="pf-stock-fields"><label class="pf-label">Purchase Unit</label><select class="pf-select" id="pf-purchaseUnit"><option>Pcs</option><option>Kg</option><option>g</option><option>ml</option><option>Litre</option><option>Box</option><option>Meter</option><option>Packet</option><option>Bottle</option><option>Dozen</option><option>Pair</option><option>Set</option></select></div>
               <div class="pf-stock-fields"><label class="pf-label">Purchase Conversion</label><input class="pf-input" id="pf-purchaseConversionFactor" type="number" min="0.000001" step="any" value="1" /><div class="pf-hint">1 purchase unit = ? stock units</div></div>
@@ -4685,6 +4770,7 @@
               <div><label class="pf-label">Model Number</label><input class="pf-input" id="pf-modelNumber" placeholder="Model #" /></div>
               <div>
                 <label class="pf-label">Supplier</label>
+                <div style="display:flex;gap:6px;margin-bottom:6px"><input type="search" id="pf-supplierSearch" class="pf-input" placeholder="Search supplier or phone"><select id="pf-supplierSort" class="pf-select" style="width:100px"><option>A–Z</option><option>Z–A</option></select></div>
                 <select class="pf-select" id="pf-supplier">
                   <option value="">Select supplier...</option>
                 </select>
@@ -4852,7 +4938,10 @@
     <script src="./pos-price-list.js"></script>
     <script src="./product-codes.js"></script>
     <script src="./optical-profile.js"></script>
+    <script src="./item-pricing.js"></script>
     <script src="./sell.js"></script>
+    <script src="./invoice-editor.js"></script>
+    <script src="./party-search.js"></script>
     <script src="./pos-customers.js"></script>
     <script src="./pos-suppliers.js"></script>
     <script src="./pos-accounts.js"></script>
