@@ -51,10 +51,42 @@ async function renderReport(html, size, action, parent, copies = 1) {
   }
 }
 
+// Renders the report HTML to a single tall PNG (whole document, not per-page).
+async function renderReportImage(html, size) {
+  const width = size === 'A5' ? 559 : 794;
+  const dir = await fs.mkdtemp(path.join(app.getPath('temp'), 'pos-print-'));
+  let win;
+  try {
+    const file = path.join(dir, 'report.html');
+    await fs.writeFile(file, html, { mode: 0o600 });
+    win = new BrowserWindow({
+      show: false, width, height: 1123,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    await win.loadFile(file);
+    const height = await win.webContents
+      .executeJavaScript('Math.ceil(document.documentElement.scrollHeight)')
+      .catch(() => 1123);
+    win.setContentSize(width, Math.max(400, Math.min(12000, height || 1123)));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const image = await win.webContents.capturePage();
+    return image.toPNG();
+  } finally {
+    if (win && !win.isDestroyed()) win.destroy();
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function outputReport(event, { html, pageSize, action = 'print', name = 'Invoice', copies, phone }) {
   if (!html) return { ok: false, error: 'Empty report' };
   try {
     const parent = BrowserWindow.fromWebContents(event.sender);
+    if (action === 'whatsapp-image') {
+      const png = await renderReportImage(html, pageSize);
+      const filename = String(name).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0,100) + '.png';
+      return await require('./whatsapp-pdf.cjs').shareInvoiceFile(parent, png, filename, phone);
+    }
     const bytes = await renderReport(html, pageSize, action, parent, [2,3].includes(copies) ? copies : 1);
     if (action === 'print') return { ok: true };
     const filename = String(name).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0,100) + '.pdf';

@@ -385,7 +385,7 @@ async function handleDeleteOrder(id) {
 }
 
 async function handleDeletePOSSale(id) {
-  if (!confirm('Are you sure you want to delete this POS sale? This action cannot be undone.')) return;
+  if (!confirm('Move this sale to the company Bin?')) return;
   try {
     const res = await api.pos.deleteSale(id);
     if (!res?.success) { alert(res?.message || 'Failed to delete POS sale'); }
@@ -553,7 +553,7 @@ function rebuildProductDropdown() {
   prodSelect.innerHTML = '<option value="">— Select a product —</option>' +
     filtered.map(p => {
       const id = String(p._id || p.id || '');
-      return `<option value="${id}">${p.name} (${p.sku}) — ${money(p.sellingPrice)} | Stock: ${p.currentStock}</option>`;
+      return `<option value="${id}">${p.name} (${p.sku}) — ${money(p.sellingPrice)} / ${escapeHtmlAttr(p.salesUnitName || p.stockUnitName || 'Pcs')} | Stock: ${p.currentStock} ${escapeHtmlAttr(p.stockUnitName || 'Pcs')}</option>`;
     }).join('');
 
   // Keep selection if still valid
@@ -709,7 +709,8 @@ async function loadProducts() {
     const res = await api.products.list({ limit: 500 });
     if (res?.success) {
       const raw = res.data;
-      products = Array.isArray(raw) ? raw : (raw?.data || raw?.products || []);
+      const rows = Array.isArray(raw) ? raw : (raw?.data || raw?.products || []);
+      products = rows.filter(row => row.isActive !== false && !row.isDeleted && String(row.status || '').toLowerCase() !== 'inactive');
     }
   } catch (err) {
     console.warn('[sales] products load failed', err.message);
@@ -1191,3 +1192,5 @@ async function outputSalesPdf([sale],action,register=false,copies=1) {
     sale.customerPhone || sale.customer?.phone);
   if (!result.ok && !/cancel/i.test(result.error)) alert(result.error);
 }
+
+bindPosBin('sales-bin', 'sales', fetchOrders);

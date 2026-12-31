@@ -2281,6 +2281,8 @@ function registerIpc() {
     const enriched = stampScopedPayload(auth, payload);
     try {
       masterSqlite.reloadFromDiskSafe();
+      const inactive = masterSqlite.findInactiveSaleItem(enriched.items);
+      if (inactive) throw Error(inactive + ' is inactive. Remove it before checkout.');
       const entries = buildSaleLedgerEntries(enriched, auth);
       const items = enriched.items.map(item => item.productId && masterSqlite.isUnsyncedProduct(item.productId)
         ? { ...item, productId: null, productUnitId: null, isCustom: true } : item);
@@ -2501,6 +2503,11 @@ function registerIpc() {
       if (local) return { success: true, data: local };
     }
 
+    for (const key of lookupKeys) {
+      const inactive = masterSqlite.findByScanCode(key, true);
+      if (inactive) return { success: false, code: 'ITEM_INACTIVE', message: inactive.name + ' is inactive.' };
+    }
+
     const cached = localDb.getProducts() || [];
     const cachedHit = cached.find((p) =>
       lookupKeys.some((key) => {
@@ -2509,7 +2516,7 @@ function registerIpc() {
           .some((v) => String(v || '').trim().toLowerCase() === lower);
       })
     );
-    if (cachedHit) return { success: true, data: cachedHit };
+    if (cachedHit && cachedHit.isActive !== false && !cachedHit.isDeleted) return { success: true, data: cachedHit };
 
     return { success: false, message: `No product found for ${needle} — try Sync to refresh catalog` };
   });
@@ -3072,7 +3079,14 @@ function registerIpc() {
     }
     masterSqlite.reloadFromDiskSafe();
     if (result.success && result.data?.companyId === company) {
+      masterSqlite.saveCustomerBases(result.data.baseBalances ?? result.data.legacyBalances);
       masterSqlite.reconcilePosCredit(result.data.invoices);
+      if (Array.isArray(result.data.payments)) {
+        const localIds = new Set(localDb.getAccountsLedger()
+          .filter(row => row.type === 'customer_payment' && row.sourceRef?.startsWith('cust-pay:'))
+          .map(row => row.clientId || row.id));
+        masterSqlite.reconcilePosPayments(result.data.payments, localIds);
+      }
     }
   }
 
@@ -3108,6 +3122,25 @@ function registerIpc() {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
+      if (params?.page && params.filter !== 'credit') {
+        const company = posApi.getActiveCompanyId();
+        const result = await posApi.listCustomersPage(auth.session.accessToken,{
+          page:params.page,limit:20,search:params.query,
+          sortBy:({spent:'totalSpent',owed:'balance',points:'loyaltyPoints',recent:'lastOrderDate'})[params.sort] || 'name',
+          sortOrder:params.sort === 'name' ? 'asc':'desc',
+          balanceFilter:params.filter === 'owes' ? 'receivable':'',pointsOnly:params.filter === 'points',
+        });
+        if (company !== posApi.getActiveCompanyId()) throw Error('Company changed');
+        if (result.success && result.pagination) {
+          return {...result,data:result.data.map(c=>{
+            const wallet=masterSqlite.isOpenForCompany(company) && masterSqlite.getCustomerById(c.id)
+              ? masterSqlite.getCustomerBalances(c.id) : {};
+            return {...c,balances:{points:wallet.points ?? c.loyaltyPoints,storeCredit:wallet.storeCredit ?? 0,
+              accountBalance:c.balance},stats:{totalSpent:c.totalSpent,lastVisit:c.lastOrderDate}};
+          })};
+        }
+        if (result.status || result.success || !masterSqlite.isOpenForCompany(company)) return {...result,success:false};
+      }
       await refreshCustomerCredit(auth);
       const customers = masterSqlite.searchCustomers({ query: params?.query || '', limit: params?.limit ?? -1 });
       const balances = masterSqlite.getAllCustomerBalances();
@@ -3117,6 +3150,17 @@ function registerIpc() {
         balances: balances[c.id] || { points: 0, storeCredit: 0, accountBalance: 0 },
         stats: customerSaleStats(c.id, sales),
       }));
+      if (params?.page) {
+        const filtered = rows.filter(r=>params.filter==='credit'?r.balances.storeCredit>0:
+          params.filter==='owes'?r.balances.accountBalance>0:params.filter==='points'?r.balances.points>0:true);
+        const rank=r=>({spent:r.stats.totalSpent,owed:r.balances.accountBalance,points:r.balances.points,
+          recent:Date.parse(r.stats.lastVisit || '') || 0})[params.sort] || 0;
+        filtered.sort((a,b)=>rank(b)-rank(a) || a.name.localeCompare(b.name));
+        const start = (params.page-1)*20;
+        return {success:true,local:true,data:filtered.slice(start,start+20),pagination:{
+          total:filtered.length,pages:Math.ceil(filtered.length/20),page:params.page,
+        }};
+      }
       return { success: true, data: rows };
     } catch (err) {
       return { success: false, message: err.message || 'Failed to load customers' };
@@ -3263,24 +3307,82 @@ function registerIpc() {
    *   CREDIT_ISSUE  — issue store credit (goodwill / gift) ; CREDIT_ADJUST ± correction
    *   POINTS_ADJUST — ± points with a reason
    */
+  async function postPartyPayment(auth, kind, details) {
+    const companyId = localDb.getActiveCompanyId();
+    const id = details.id || require('node:crypto').randomUUID();
+    const record = {
+      ...details, id, clientId: id, companyId,
+      type: kind + '_payment',
+      party: details.partyName,
+      method: details.paymentMethod,
+      account: details.paymentMethod,
+      debit: kind === 'customer' ? details.amount : 0,
+      credit: kind === 'supplier' ? details.amount : 0,
+      particular: details.description,
+      date: details.transactionDate,
+    };
+    const response = await posApi.syncPosAccounts(auth.session.accessToken, { records: [record] });
+    const result = response.data?.results?.find(row => row.clientId === id);
+    if (!response.success || !['success', 'skipped'].includes(result?.status)) {
+      throw Error(result?.message || response.message || 'Could not post payment');
+    }
+    const row = { ...record, date: details.date, syncStatus: 'synced', cloudId: result.cloudId };
+    if (companyId === localDb.getActiveCompanyId()) {
+      try {
+        const ledger = localDb.getAccountsLedger().filter(entry => entry.clientId !== id);
+        localDb.saveAccountsLedger([row, ...ledger].slice(0, 5000));
+      } catch (error) { console.warn('Payment cache update failed:', error.message); }
+    }
+    return row;
+  }
+
   ipcMain.handle('customers:postEntry', async (_event, entry) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     try {
       masterSqlite.reloadFromDiskSafe();
       const customerId = String(entry?.customerId || '');
-      if (!masterSqlite.getCustomerById(customerId)) return { success: false, message: 'Customer not found' };
+      let cust = masterSqlite.getCustomerById(customerId);
+      if (!cust) {
+        const res = await posApi.getWarehouseCustomer(auth.session.accessToken, customerId).catch(() => null);
+        const row = Array.isArray(res?.data) ? res.data[0] : res?.data;
+        if (row?.id) cust = row;
+      }
+      if (!cust) return { success: false, message: 'Customer not found' };
       const action = String(entry?.action || '').toUpperCase();
       const amount = roundMoney(entry?.amount);
       const points = Math.round(Number(entry?.points) || 0);
       const note = String(entry?.note || '').trim();
       const createdBy = currentUserId(auth.session?.user);
       const bal = masterSqlite.getCustomerBalances(customerId);
+      const paymentDate = action === 'PAYMENT' ? String(entry?.paymentDate || '') : '';
+      if (paymentDate) {
+        const parsed = new Date(paymentDate + 'T00:00:00.000Z');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate) || !Number.isFinite(parsed.getTime()) ||
+            parsed.toISOString().slice(0,10) !== paymentDate) {
+          return { success: false, message: 'Enter a valid payment date' };
+        }
+      }
       let row;
       if (action === 'PAYMENT') {
         if (!(amount > 0)) return { success: false, message: 'Enter the amount received' };
-        if (amount > bal.accountBalance + 0.009) return { success: false, message: `Balance due is only ${bal.accountBalance.toFixed(2)}` };
-        row = { kind: 'ACCOUNT', type: 'PAYMENT', amount: -amount, note: note || `Payment received (${entry.method || 'Cash'})`, reference: entry.method || 'Cash' };
+        await postPartyPayment(auth, 'customer', {
+          id: entry.clientId,
+          partyId: customerId,
+          partyName: cust.name,
+          amount,
+          paymentMethod: entry.method || 'Cash',
+          description: note || 'Customer payment',
+          date: paymentDate || new Date().toISOString().slice(0, 10),
+          transactionDate: paymentDate ? paymentDate + 'T00:00:00.000Z' : new Date().toISOString(),
+          saleEntryId: entry.saleEntryId,
+        });
+        const statement = await require('./party-ledger.cjs').load(auth.session.accessToken, { kind: 'customer', id: customerId }).catch(() => null);
+        const data = statement?.data;
+        const accountBalance = data
+          ? (data.opening + data.rows.reduce((total, row) => total + row.debit - row.credit, 0)) / 100
+          : Number(cust.receivableBalance ?? bal.accountBalance ?? 0) - amount;
+        return { success: true, data: { ...bal, accountBalance } };
       } else if (action === 'ACCOUNT_SET') {
         if (amount < 0) return { success: false, message: 'Balance due cannot be negative' };
         if (!note) return { success: false, message: 'A reason is required for adjustments' };
@@ -3308,22 +3410,6 @@ function registerIpc() {
         createdBy,
         reference: row.reference || `Manual ${new Date().toISOString().slice(0, 10)}`,
       }]);
-      if (action === 'PAYMENT') {
-        try {
-          const cust = masterSqlite.getCustomerById(customerId);
-          localDb.addAccountsEntry({
-            type: 'customer_payment',
-            amount,
-            paymentMethod: entry.method || 'Cash',
-            partyId: customerId,
-            partyName: cust?.name || '',
-            description: note || `Customer payment (${entry.method || 'Cash'})`,
-            sourceRef: `cust-pay:${customerId}:${Date.now()}`,
-          });
-        } catch (e) {
-          console.warn('[accounts] customer payment enqueue failed', e.message);
-        }
-      }
       return { success: true, data: masterSqlite.getCustomerBalances(customerId), ledgerId };
     } catch (err) {
       return { success: false, message: err.message || 'Failed to post entry' };
@@ -3492,7 +3578,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('pos:getProfile', async () => {
+  ipcMain.handle('pos:getProfile', async (_event, forceRefresh = false) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     const user = auth.session.user || {};
@@ -3512,12 +3598,21 @@ function registerIpc() {
 
     // Prefer live company profile when online
     try {
-      if (auth.session.accessToken) {
+      if (forceRefresh && auth.session.accessToken) {
         const live = await posApi.getProfile(auth.session.accessToken);
         if (live?.success && live.data) {
           const d = live.data;
           const liveCompany = d.company || {};
           const liveBiz = d.businessDetails || {};
+          const cachedUser = {
+            ...user,
+            ...d,
+            company: liveCompany.name ? { ...(user.company || {}), ...liveCompany } : user.company,
+            businessDetails: Object.keys(liveBiz).length ? liveBiz : user.businessDetails,
+          };
+          // Keep the cloud response available for the next offline launch.
+          auth.session.user = cachedUser;
+          try { authStore.writeSession(userData(), auth.session); } catch (_) { /* cache best effort */ }
           return {
             success: true,
             data: {
@@ -3574,7 +3669,7 @@ function registerIpc() {
           organizationName: res.data.name || prev.organizationName,
           company: { ...(prev.company || {}), ...res.data },
         };
-        try { localDb.saveSession?.(auth.session); } catch (_) { /* ignore */ }
+        try { authStore.writeSession(userData(), auth.session); } catch (_) { /* ignore */ }
       }
       return res;
     } catch (err) {
@@ -3596,7 +3691,7 @@ function registerIpc() {
           company: updatedCompany,
           businessDetails: { ...(prev.businessDetails || {}), logo: updatedCompany.logo || '' },
         };
-        try { localDb.saveSession?.(auth.session); } catch (_) { /* ignore */ }
+        try { authStore.writeSession(userData(), auth.session); } catch (_) { /* ignore */ }
       }
       return res;
     } catch (err) {
@@ -3681,6 +3776,22 @@ function registerIpc() {
     });
   });
 
+  ipcMain.handle('pos:updateUserPermissions', async (_event, payload) => {
+    const auth = requireAdmin();
+    if (!auth.ok) return auth.result;
+    const userId = String(payload?.userId || '').trim();
+    if (!userId) return { success: false, message: 'User id is required' };
+    const permissions = Array.isArray(payload?.permissions) ? payload.permissions : [];
+    return posApi.updateUserPermissions(auth.session.accessToken, userId, permissions);
+  });
+
+  ipcMain.handle('pos:createUser', async (_event, payload) => {
+    const auth = requireAdmin();
+    if (!auth.ok) return auth.result;
+    const body = payload && typeof payload === 'object' ? payload : {};
+    return posApi.createCompanyUser(auth.session.accessToken, body);
+  });
+
   ipcMain.handle('pos:reopenShift', async (_event, id) => {
     const auth = requireAdmin();
     if (!auth.ok) return auth.result;
@@ -3719,6 +3830,13 @@ function registerIpc() {
     if (!auth.ok) return auth.result;
     try {
       const result = await onlineSales(auth).list(paramsString);
+      if (!paramsString) {
+        const byId = new Map(result.data.map(row => [row.id, row]));
+        for (const sale of [...masterSqlite.listPendingSales(), ...localDb.getSalesQueue()]) {
+          if (!byId.has(sale.id)) byId.set(sale.id, sale);
+        }
+        result.data = [...byId.values()];
+      }
       result.data = filterRecordsForUser(auth.session.user, result.data);
       // Cost is not included on API invoice lines. Use the catalog for the register estimate.
       const costs = new Map(masterSqlite.listProducts().map(p => [p.id, p.costPrice ?? p.cost_price]));
@@ -3746,6 +3864,8 @@ function registerIpc() {
       const row = await onlineSales(auth).get(id);
       if (!filterRecordsForUser(auth.session.user, [row]).length) throw Error('Sale outside your location.');
       if (row.updatedAt !== body.expectedUpdatedAt) throw Error('This invoice changed. Refresh Sales and try again.');
+      const inactive = masterSqlite.findInactiveSaleItem(body.items);
+      if (inactive) throw Error(inactive + ' is inactive. Remove it before saving.');
       const result = await posApi.updateSale(auth.session.accessToken, id, body);
       if (!result.success) return result;
       const sale = result.data;
@@ -3757,6 +3877,7 @@ function registerIpc() {
         masterSqlite.reverseLedgerForReference(reference, 'Edited sale ' + reference);
         const entries = buildSaleLedgerEntries({ ...sale, payments: body.payments }, auth);
         masterSqlite.addCustomerLedgerEntries(entries.map(e => ({ ...e, reference })));
+        masterSqlite.updateLocalSalePayload(id, sale);
       } catch (err) { console.warn('Refresh catalog and customer balances after edit', err.message); }
       return result;
     } catch (err) { return { success: false, message: err.message }; }
@@ -3779,23 +3900,58 @@ function registerIpc() {
     } catch (err) { return { success: false, message: err.message }; }
   });
 
+  handle('pos:listBin', (_event, kind) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    return posApi.binRequest(auth.session.accessToken, 'GET', kind);
+  });
+
+  handle('pos:changeBin', async (_event, kind, id, restore) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    const token = auth.session.accessToken;
+    const result = await posApi.binRequest(token, restore ? 'POST' : 'DELETE', kind, id, restore);
+    if (result.success && restore) {
+      try { await masterSync.syncMasterData(token, undefined, { push: false }); }
+      catch (error) { console.warn('Catalog refresh after restore failed:', error.message); }
+    }
+    return result;
+  });
+
   ipcMain.handle('pos:deleteSale', async (_event, id) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
+    const token = auth.session.accessToken;
+    const company = posApi.getActiveCompanyId();
     try {
-      const row = await onlineSales(auth).get(id);
-      if (!filterRecordsForUser(auth.session.user, [row]).length) throw Error('Sale outside your location.');
-      const result = await posApi.deleteSale(auth.session.accessToken, id);
-      if (result.success) {
+      const remote = await posApi.getSale(token, encodeURIComponent(id));
+      const local = remote.status === 404
+        ? [...masterSqlite.listPendingSales(), ...localDb.getSalesQueue()].find(sale => sale.id === id)
+        : null;
+      const sale = remote.success ? remote.data : local;
+      if (sale && !filterRecordsForUser(auth.session.user, [sale]).length) throw Error('Sale outside your location.');
+      if (!sale && remote.status !== 404) return remote;
+      let result = await posApi.deleteSale(token, id);
+      if (result.status === 404 && local && posApi.getActiveCompanyId() === company) {
+        const upload = await posApi.uploadLocalSale(token, { ...local, type: 'SALE' });
+        const outcome = upload.data?.find?.(row => row.id === id);
+        if (!upload.success || !['success', 'skipped'].includes(outcome?.status)) {
+          return { success: false, message: outcome?.reason || upload.message };
+        }
+        result = await posApi.deleteSale(token, id);
+      }
+      if (result.success && posApi.getActiveCompanyId() === company) {
         try {
-          if (row.status === 'Completed') {
-            masterSqlite.applyConfirmedSaleStock(row.items, 1);
-            masterSqlite.reverseLedgerForReference(row.invoiceNumber || id, 'Deleted sale ' + row.invoiceNumber);
+          localDb.removeFromSalesQueue([id]);
+          masterSqlite.deleteLocalSale(id);
+          if (sale?.status === 'Completed') {
+            masterSqlite.reverseLedgerForReference(sale.invoiceNumber || id, 'Sale moved to Bin');
           }
-        } catch (err) { console.warn('Refresh the catalog after delete', err.message); }
+          await masterSync.syncMasterData(token, undefined, { push: false });
+        } catch (error) { console.warn('Cache refresh after moving sale to Bin failed:', error.message); }
       }
       return result;
-    } catch (err) { return { success: false, message: err.message }; }
+    } catch (error) { return { success: false, message: error.message }; }
   });
 
   ipcMain.handle('pos:deleteAllSales', async () => {
@@ -3936,12 +4092,12 @@ function registerIpc() {
     return masterSqlite.deleteSubcategory(id);
   });
 
-  handle('catalog:listProducts', () => {
+  handle('catalog:listProducts', (_event, options = {}) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     // Same safety: always surface the latest on-disk catalog to the Products page.
     masterSqlite.reloadFromDiskSafe();
-    const products = masterSqlite.listProducts();
+    const products = masterSqlite.listProducts().filter(product => !options?.activeOnly || product.isActive === true);
     // Lean sync used to drop costPrice — restore from the full API cache when SQLite has 0
     try {
       const cached = localDb.getProducts() || [];
@@ -3978,10 +4134,46 @@ function registerIpc() {
     return masterSqlite.saveProduct(payload || {});
   });
 
-  handle('catalog:deleteProduct', (_event, id) => {
+  handle('catalog:setProductStatus', async (_event, id, isActive) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
-    return masterSqlite.deleteProduct(id);
+    if (typeof isActive !== 'boolean') return { success: false, message: 'Select a valid item status.' };
+    const token = auth.session.accessToken;
+    const company = posApi.getActiveCompanyId();
+    const product = masterSqlite.listProducts().find(row => row.id === id);
+    if (!product) return { success: false, message: 'Item unavailable.' };
+    let result = await posApi.setItemStatus(token, id, isActive);
+    if (posApi.getActiveCompanyId() !== company) return { success: false, message: 'Company changed.' };
+    if (result.status === 404 && product.syncId && product.syncId !== id) {
+      result = await posApi.setItemStatus(token, product.syncId, isActive);
+    }
+    if (posApi.getActiveCompanyId() !== company) return { success: false, message: 'Company changed.' };
+    if (result.success) return masterSqlite.setCachedProductStatus(id, isActive, result.data.updatedAt);
+    if ((result.status === 404 && masterSqlite.isUnsyncedProduct(id)) || !result.status || result.retryable) {
+      return masterSqlite.setCachedProductStatus(id, isActive);
+    }
+    return result;
+  });
+
+  handle('catalog:deleteProduct', async (_event, id) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    const token = auth.session.accessToken;
+    const company = posApi.getActiveCompanyId();
+    const syncId = masterSqlite.listProducts().find(product => product.id === id)?.syncId || id;
+    let result = await posApi.moveItemToBin(token, id);
+    if (result.status === 404 && syncId !== id) result = await posApi.moveItemToBin(token, syncId);
+    if (result.status === 404 && masterSqlite.isUnsyncedProduct(id)) {
+      await masterSync.pushPendingCatalog(token);
+      if (posApi.getActiveCompanyId() !== company) return { success: false, message: 'Company changed' };
+      result = await posApi.moveItemToBin(token, syncId);
+    }
+    if (result.success && posApi.getActiveCompanyId() === company) {
+      masterSqlite.confirmProductInBin([id, result.data.id]);
+      try { await masterSync.syncMasterData(token, undefined, { push: false }); }
+      catch (error) { console.warn('Catalog refresh after moving item to Bin failed:', error.message); }
+    }
+    return result;
   });
 
   // ── Local Stock Movements (offline-first inventory receiving) ─────────────
@@ -4308,7 +4500,9 @@ function registerIpc() {
       if (!online?.online) {
         return { success: false, offline: true, message: online?.message || 'Offline', imported: 0 };
       }
-      return await posAccountsSync.pullAccountsFromCloud(auth.session.accessToken);
+      const result = await posAccountsSync.pullAccountsFromCloud(auth.session.accessToken);
+      if (result.success) await require('./party-ledger.cjs').refreshViewed(auth.session.accessToken);
+      return result;
     } catch (err) {
       return { success: false, message: err.message || 'Accounts get failed', imported: 0 };
     }
@@ -4396,12 +4590,123 @@ function registerIpc() {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
     let rows = localDb.getAccountsLedger().filter((r) => r.type !== 'cloud_ref');
+    if (['customer_payment', 'supplier_payment'].includes(params.type)) {
+      const companyId = localDb.getActiveCompanyId();
+      const result = await posApi.listSyncedPosAccounts(auth.session.accessToken, null, params.type);
+      if (companyId !== localDb.getActiveCompanyId()) return { success: false, message: 'Company changed' };
+      if (result.success) {
+        const byId = new Map(rows.map(row => [row.clientId || row.id, row]));
+        for (const row of result.data || []) byId.set(row.clientId, row);
+        rows = [...byId.values()].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+      }
+    }
     if (params.type) rows = rows.filter((r) => String(r.type) === String(params.type));
     if (params.types && Array.isArray(params.types)) {
       const set = new Set(params.types.map(String));
       rows = rows.filter((r) => set.has(String(r.type)));
     }
     return { success: true, data: rows.slice(0, params.limit || 200) };
+  });
+
+  // Payment In / Payment Out — paginated party lists with API balances.
+  // The warehouse endpoints return receivableBalance / payableBalance per row.
+  handle('pos:paymentParties', async (_event, payload = {}) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    const kind = String(payload.kind || '');
+    const partyId = String(payload.partyId || '');
+    const params = {
+      search: String(payload.search || '').trim(),
+      page: Math.max(1, Number(payload.page) || 1),
+      limit: Math.min(200, Math.max(1, Number(payload.limit) || 50)),
+    };
+    try {
+      if (partyId) {
+        const res = kind === 'supplier'
+          ? await posApi.getWarehouseSupplier(auth.session.accessToken, partyId)
+          : await posApi.getWarehouseCustomer(auth.session.accessToken, partyId);
+        if (!res.success) return res;
+        const row = Array.isArray(res.data) ? res.data[0] : res.data;
+        if (!row?.id) return { success: false, message: 'Party not found.' };
+        if (kind === 'supplier') {
+          row.payableBalance = Number(row.payableBalance ?? (row.balance < 0 ? -row.balance : 0) ?? 0) || 0;
+        } else {
+          row.balances = { points: 0, storeCredit: 0, accountBalance: Number(row.receivableBalance ?? row.balance ?? 0) || 0 };
+        }
+        return { success: true, data: [row] };
+      }
+      if (kind === 'customer') {
+        const res = await posApi.listCustomersPage(auth.session.accessToken, params);
+        if (!res.success) return res;
+        const rows = Array.isArray(res.data) ? res.data : [];
+        return {
+          success: true,
+          data: rows.map(c => ({
+            ...c,
+            balances: {
+              points: 0,
+              storeCredit: 0,
+              accountBalance: Number(c.receivableBalance ?? c.balance ?? 0) || 0,
+            },
+          })),
+          pagination: res.pagination,
+        };
+      }
+      if (kind === 'supplier') {
+        const res = await posApi.listSuppliersPage(auth.session.accessToken, params);
+        if (!res.success) return res;
+        const rows = Array.isArray(res.data) ? res.data : [];
+        return {
+          success: true,
+          data: rows.map(s => ({
+            ...s,
+            payableBalance: Number(s.payableBalance ?? (s.balance < 0 ? -s.balance : 0) ?? 0) || 0,
+          })),
+          pagination: res.pagination,
+        };
+      }
+      return { success: false, message: 'kind must be customer or supplier' };
+    } catch (err) {
+      return { success: false, message: err.message || 'Failed to load parties' };
+    }
+  });
+
+  // Payment In / Payment Out — API-based payment history (no local ledger).
+  handle('pos:paymentHistory', async (_event, payload = {}) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    const kind = String(payload.kind || '');
+    const type = kind === 'supplier' ? 'supplier_payment' : kind === 'customer' ? 'customer_payment' : '';
+    if (!type) return { success: false, message: 'kind must be customer or supplier' };
+    try {
+      const [accounts, purchases] = await Promise.all([
+        posApi.listSyncedPosAccounts(auth.session.accessToken, null, type),
+        kind === 'supplier' ? posApi.listPurchasePayments(auth.session.accessToken) : Promise.resolve(null),
+      ]);
+      if (!accounts.success) return accounts;
+      if (purchases && !purchases.success) return purchases;
+      const rows = [...(accounts.data || [])].map(row => ({ ...row, syncStatus: row.syncStatus || 'synced' }));
+      for (const row of purchases?.data || []) {
+        rows.push({
+          ...row,
+          partyId: row.supplierId, partyName: row.supplierName, voucher: row.paymentNumber,
+          amount: row.baseAmount ?? row.amount, date: row.paymentDate,
+          description: row.notes, syncStatus: 'synced',
+        });
+      }
+      rows.sort((a, b) =>
+        String(b.date || b.transactionDate || b.createdAt || '').localeCompare(String(a.date || a.transactionDate || a.createdAt || '')) ||
+        String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      return { success: true, data: rows };
+    } catch (err) {
+      return { success: false, message: err.message || 'Failed to load payments' };
+    }
+  });
+
+  handle('pos:partyLedger', async (_event, payload) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    return require('./party-ledger.cjs').load(auth.session.accessToken, payload);
   });
 
   handle('pos:accountsCreate', async (_event, payload = {}) => {
@@ -4414,6 +4719,23 @@ function registerIpc() {
       if (!(amount > 0) && type !== 'daily_closing') {
         return { success: false, message: 'Amount must be greater than zero' };
       }
+      if (type === 'customer_payment' || type === 'supplier_payment') {
+        const kind = type === 'customer_payment' ? 'customer' : 'supplier';
+        let partyId = String(payload.partyId || '');
+        if (!partyId && kind === 'supplier') {
+          const name = String(payload.partyName || '').trim().toLowerCase();
+          const matches = masterSqlite.listSuppliers().filter(supplier => supplier.name.trim().toLowerCase() === name);
+          if (matches.length === 1) partyId = matches[0].id;
+        }
+        if (!partyId) return { success: false, message: 'Select a matching party in Payment In or Payment Out.' };
+        const date = String(payload.date || new Date().toISOString()).slice(0, 10);
+        const row = await postPartyPayment(auth, kind, {
+          ...payload, id: payload.clientId, partyId, amount, date,
+          transactionDate: payload.transactionDate || date + 'T00:00:00.000Z',
+          paymentMethod: payload.paymentMethod || 'Cash',
+        });
+        return { success: true, data: row };
+      }
       const row = localDb.addAccountsEntry({
         ...payload,
         type,
@@ -4424,6 +4746,61 @@ function registerIpc() {
       return { success: true, data: row };
     } catch (err) {
       return { success: false, message: err.message || 'Failed to save accounts entry' };
+    }
+  });
+
+  for (const operation of ['listPurchases','createPurchase','payPurchase','listPurchasePayments']) {
+    handle('pos:' + operation, async (_event, payload = {}) => {
+      const auth = requireAuth();
+      if (!auth.ok) return auth.result;
+      if (operation === 'createPurchase') {
+        payload = {...payload,locationId:activeShift?.locationId || payload.locationId || null};
+        if (payload.locationId && !filterRecordsForUser(auth.session.user,[payload]).length) {
+          return {success:false,message:'Purchase outside your location.'};
+        }
+      }
+      const result = await posApi[operation](auth.session.accessToken,payload);
+      if (operation === 'listPurchases' && result.success && Array.isArray(result.data)) {
+        result.data = filterRecordsForUser(auth.session.user,result.data);
+      }
+      return result;
+    });
+  }
+
+  const supplierPaymentsInProgress = new Set();
+  handle('pos:recordSupplierPayment', async (_event, payload = {}) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    const companyId = localDb.getActiveCompanyId();
+    const id = String(payload.supplierId || '').trim();
+    const amount = roundMoney(payload.amount);
+    const date = String(payload.paymentDate || '');
+    const transactionDate = new Date(date + 'T00:00:00.000Z');
+    if (!companyId || !id || !(amount > 0)) return { success: false, message: 'Select a supplier and enter an amount.' };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+transactionDate) ||
+        transactionDate.toISOString().slice(0,10) !== date) {
+      return { success: false, message: 'Enter a valid payment date.' };
+    }
+    const key = companyId + ':' + id;
+    if (supplierPaymentsInProgress.has(key)) return { success: false, message: 'A payment for this supplier is already being recorded.' };
+    supplierPaymentsInProgress.add(key);
+    try {
+      const result = await require('./party-ledger.cjs').load(auth.session.accessToken,{kind:'supplier',id});
+      if (!result.success) return result;
+      if (localDb.getActiveCompanyId() !== companyId) throw Error('Company changed');
+      const { party } = result.data;
+      const row = await postPartyPayment(auth, 'supplier', {
+        id: payload.clientId,
+        amount, partyId: id, partyName: party.name,
+        paymentMethod: String(payload.method || 'Cash'),
+        description: String(payload.note || '').trim() || 'Supplier payment',
+        date, transactionDate: transactionDate.toISOString(), locationId: activeShift?.locationId || null,
+      });
+      return { success: true, data: row };
+    } catch (error) {
+      return { success: false, message: error.message || 'Could not record supplier payment' };
+    } finally {
+      supplierPaymentsInProgress.delete(key);
     }
   });
 

@@ -24,4 +24,12 @@ test('credit reconciles per invoice without replacing receipts or opening balanc
   db.reconcilePosCredit([]);
   assert.equal(balance('a'),10);
   assert.equal(balance('b'),0);
+  // A cloud base supersedes the old 50 opening, but not the -40 POS receipt.
+  db.saveCustomerBases({a:2000,b:-100});
+  assert.equal(balance('a'),1960);
+  assert.equal(db.getAllCustomerBalances().a.accountBalance,1960);
+  assert.equal(balance('b'),-100);
+  db.saveCustomerBases({a:0});
+  assert.equal(balance('a'),-40);
+  assert.equal(db.getAllCustomerBalances().a.accountBalance,-40);
 });

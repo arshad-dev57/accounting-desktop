@@ -6,13 +6,77 @@
 (function (global) {
   const PAGE_SIZE = 50;
   const state = {
-    products: [],
+    catalog: [],
+    catalogById: new Map(),
+    included: new Set(),
+    storageKey: '',
+    loadVersion: 0,
     categories: [],
     selected: new Set(),
     page: 1,
+    pickerPage: 1,
     search: '',
     categoryId: 'all',
   };
+
+  function listedProducts() {
+    return [...state.included].reverse().map(id => state.catalogById.get(id)).filter(Boolean);
+  }
+
+  function changeMembership(id, include) {
+    const next = new Set(state.included);
+    if (include) next.add(id);
+    else next.delete(id);
+    try {
+      global.localStorage.setItem(state.storageKey, JSON.stringify([...next]));
+    } catch (error) {
+      toast('Could not save the price list: ' + error.message, 'error');
+      return;
+    }
+    state.included = next;
+    if (include) {
+      state.search = '';
+      state.categoryId = 'all';
+      state.page = 1;
+      document.getElementById('price-list-search').value = '';
+      document.getElementById('price-list-category').value = 'all';
+    } else {
+      state.selected.delete(id);
+    }
+    render();
+  }
+
+  function productMatches(product, query) {
+    return global.matchesSmartSearch([
+      product.name, product.sku, product.barcode, product.productCode,
+      product.categoryName, product.subcategoryName,
+    ], query);
+  }
+
+  function drawPicker(dialog) {
+    const query = dialog.querySelector('input').value.trim();
+    const results = query ? state.catalog.filter(product => productMatches(product, query)) : state.catalog;
+    const pages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
+    state.pickerPage = Math.min(pages, Math.max(1, state.pickerPage));
+    const start = (state.pickerPage - 1) * PAGE_SIZE;
+    const list = dialog.querySelector('.price-picker-results');
+    list.innerHTML = results.slice(start, start + PAGE_SIZE).map(product => {
+      const added = state.included.has(String(product.id));
+      return `
+      <div class="price-picker-row">
+        <div><strong>${esc(product.name)}</strong><small>${esc([product.sku, categoryOf(product)].filter(Boolean).join(' · '))}</small></div>
+        <span>${esc(pkr(product.sellingPrice ?? product.price))}</span>
+        <button type="button" class="btn-nav-action ghost" data-add-price="${esc(product.id)}"
+          aria-label="${added ? 'Already added: ' : 'Add '}${esc(product.name)}"${added ? ' disabled' : ''}>${added ? 'Added' : 'Add'}</button>
+      </div>`;
+    }).join('') || '<div class="sales-empty">No matching items.</div>';
+    const range = results.length ? `${start + 1}–${Math.min(start + PAGE_SIZE, results.length)}` : '0';
+    dialog.querySelector('.price-picker-count').textContent = `${range} of ${results.length} items` +
+      (query ? ` · ${state.catalog.length} in catalog` : '');
+    dialog.querySelector('.price-picker-page').textContent = `Page ${state.pickerPage} / ${pages}`;
+    dialog.querySelector('[data-picker-page="prev"]').disabled = state.pickerPage === 1;
+    dialog.querySelector('[data-picker-page="next"]').disabled = state.pickerPage === pages;
+  }
 
   function toast(message, type) {
     if (typeof global.showToast === 'function') global.showToast(message, type);
@@ -58,7 +122,7 @@
 
   function derivedCategories() {
     const map = new Map();
-    state.products.forEach((p) => {
+    listedProducts().forEach((p) => {
       const id = categoryKey(p);
       const name = String(p.categoryName || '').trim();
       if (!id && !name) return;
@@ -107,7 +171,7 @@
     const wanted = (state.categoryId !== 'all' && state.categoryId !== 'uncategorized')
       ? categoryIdsForFilter(state.categoryId)
       : null;
-    return state.products.filter((p) => {
+    return listedProducts().filter((p) => {
       if (state.categoryId === 'uncategorized' && !isUncategorized(p)) return false;
       if (wanted) {
         const ids = [categoryKey(p), subcategoryKey(p)].filter(Boolean);
@@ -119,21 +183,20 @@
         if (!idHit && !nameHit) return false;
       }
       if (!q) return true;
-      return [p.name, p.sku, p.barcode, p.categoryName, p.subcategoryName]
-        .some((v) => String(v || '').toLowerCase().includes(q));
+      return productMatches(p, q);
     });
   }
 
   function selectedRows() {
     const ids = state.selected;
-    const source = ids.size ? state.products.filter((p) => ids.has(String(p.id))) : [];
-    return source;
+    const rows = listedProducts();
+    return ids.size ? rows.filter((p) => ids.has(String(p.id))) : rows;
   }
 
   function requireSelection() {
     const rows = selectedRows();
     if (!rows.length) {
-      toast('Select items first', 'error');
+      toast('Add items to the price list first', 'error');
       return null;
     }
     return rows;
@@ -284,13 +347,14 @@
     const start = (state.page - 1) * PAGE_SIZE;
     const pageRows = rows.slice(start, start + PAGE_SIZE);
     const allFilteredSelected = rows.length > 0 && rows.every((p) => state.selected.has(String(p.id)));
-    if (countEl) countEl.textContent = String(state.products.length);
+    const total = listedProducts().length;
+    if (countEl) countEl.textContent = String(total);
     if (selectedEl) selectedEl.textContent = String(state.selected.size);
 
     wrap.innerHTML = pageRows.length
       ? '<table class="returns-table price-list-table"><thead><tr>'
         + '<th style="width:36px;"><input type="checkbox" id="price-list-select-page"' + (pageRows.every((p) => state.selected.has(String(p.id))) ? ' checked' : '') + ' /></th>'
-        + '<th>Item</th><th>SKU</th><th>Category</th><th>Unit</th><th class="num">Selling price</th>'
+        + '<th>Item</th><th>SKU</th><th>Category</th><th>Unit</th><th class="num">Selling price</th><th aria-label="Actions"></th>'
         + '</tr></thead><tbody>'
         + pageRows.map((p) => {
           const id = String(p.id);
@@ -301,10 +365,11 @@
             + '<td>' + esc(categoryOf(p)) + '</td>'
             + '<td>' + esc(unitOf(p)) + '</td>'
             + '<td class="num"><b>' + esc(pkr(p.sellingPrice ?? p.price)) + '</b></td>'
+            + '<td><button type="button" class="party-text-button" data-remove-price="' + esc(id) + '">Remove</button></td>'
             + '</tr>';
         }).join('')
         + '</tbody></table>'
-      : '<div class="sales-empty">No items found.</div>';
+      : '<div class="sales-empty">' + (total ? 'No items match these filters.' : 'Add items to build your price list.') + '</div>';
 
     const selectAll = document.getElementById('price-list-select-all');
     if (selectAll) selectAll.checked = allFilteredSelected;
@@ -347,23 +412,75 @@
   }
 
   async function load() {
+    const version = ++state.loadVersion;
+    const addButton = document.getElementById('btn-price-list-add');
+    const wrap = document.getElementById('price-list-table');
+    if (addButton) addButton.disabled = true;
+    state.catalog = [];
+    state.catalogById.clear();
+    if (wrap) wrap.textContent = 'Loading items…';
     try {
       const api = global.bisonDesktop;
+      const session = await api.auth.getSession();
+      if (version !== state.loadVersion) return;
+      if (!session?.activeCompanyId) throw Error('Select a company to open its price list.');
+      const storageKey = 'pos.priceList.v1:' + session.activeCompanyId;
       const [prodRes, catRes] = await Promise.all([
         api.catalog.listProducts(),
         api.catalog.list(),
       ]);
-      state.products = Array.isArray(prodRes?.data) ? prodRes.data : [];
+      if (version !== state.loadVersion) return;
+      if (!prodRes?.success || !Array.isArray(prodRes.data)) throw Error(prodRes?.message || 'Could not load items.');
+      const saved = JSON.parse(global.localStorage.getItem(storageKey) || '[]');
+      if (state.storageKey !== storageKey) state.selected.clear();
+      state.storageKey = storageKey;
+      state.included = new Set(Array.isArray(saved) ? saved.map(String) : []);
+      state.catalog = prodRes.data.filter(p => p.id && p.isActive !== false && !global.isIngredientItem?.(p));
+      state.catalogById = new Map(state.catalog.map(p => [String(p.id),p]));
+      const listedIds = new Set(listedProducts().map(p => String(p.id)));
+      state.selected = new Set([...state.selected].filter(id => listedIds.has(id)));
       state.categories = Array.isArray(catRes?.data) ? catRes.data : [];
       renderCategoryFilter();
       render();
+      if (addButton) addButton.disabled = false;
     } catch (err) {
-      const wrap = document.getElementById('price-list-table');
+      if (version !== state.loadVersion) return;
       if (wrap) wrap.innerHTML = '<div class="sales-empty">' + esc(err.message || 'Could not load price list') + '</div>';
     }
   }
 
   function bind() {
+    const picker = document.getElementById('price-list-picker');
+    document.getElementById('btn-price-list-add')?.addEventListener('click', () => {
+      const input = picker.querySelector('input');
+      input.value = '';
+      state.pickerPage = 1;
+      drawPicker(picker);
+      picker.showModal();
+      picker.querySelector('.price-picker-results').scrollTop = 0;
+      input.focus();
+    });
+    picker?.querySelector('input').addEventListener('input', () => {
+      state.pickerPage = 1;
+      drawPicker(picker);
+      picker.querySelector('.price-picker-results').scrollTop = 0;
+    });
+    picker?.querySelectorAll('[data-picker-page]').forEach(button => button.addEventListener('click', () => {
+      state.pickerPage += button.dataset.pickerPage === 'prev' ? -1 : 1;
+      drawPicker(picker);
+      picker.querySelector('.price-picker-results').scrollTop = 0;
+    }));
+    picker?.querySelector('.price-picker-results').addEventListener('click', event => {
+      const button = event.target.closest('[data-add-price]');
+      if (!button || button.disabled) return;
+      changeMembership(button.dataset.addPrice, true);
+      drawPicker(picker);
+      picker.querySelector('input').focus();
+    });
+    document.getElementById('price-list-table')?.addEventListener('click', event => {
+      const button = event.target.closest('[data-remove-price]');
+      if (button) changeMembership(button.dataset.removePrice, false);
+    });
     document.getElementById('price-list-search')?.addEventListener('input', (e) => {
       state.search = e.target.value || '';
       state.page = 1;

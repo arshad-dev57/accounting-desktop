@@ -147,6 +147,16 @@ function updateCompanyUser(token, userId, body) {
   return request(token, 'PUT', `/api/admin/users/${userId}`, body);
 }
 
+function updateUserPermissions(token, userId, permissions) {
+  return request(token, 'PUT', `/api/admin/users/${userId}/permissions`, {
+    permissions,
+  });
+}
+
+function createCompanyUser(token, body) {
+  return request(token, 'POST', '/api/admin/users', body);
+}
+
 function processReturn(token, payload) {
   return request(token, 'POST', '/api/pos/returns', payload);
 }
@@ -196,6 +206,24 @@ function updateSale(token, id, body) {
 
 function voidSale(token, id, body) {
   return request(token, 'POST', `/api/pos/sales/${id}/void`, body);
+}
+
+function binRequest(token, method, kind, id, restore = false) {
+  const path = '/api/pos/bin/' + encodeURIComponent(kind)
+    + (id ? '/' + encodeURIComponent(id) : '') + (restore ? '/restore' : '');
+  return request(token, method, path);
+}
+
+function setItemStatus(token, id, isActive) {
+  return request(token, 'PATCH', '/api/pos/items/' + encodeURIComponent(id) + '/status', { isActive });
+}
+
+function moveItemToBin(token, id) {
+  return request(token, 'DELETE', '/api/pos/items/' + encodeURIComponent(id));
+}
+
+function uploadLocalSale(token, sale) {
+  return request(token, 'POST', '/api/pos/sales/sync', { sales: [sale] });
 }
 
 function deleteSale(token, id) {
@@ -541,12 +569,52 @@ function getPosAccountMappings(token) {
   return request(token, 'GET', '/api/pos/accounts/mappings');
 }
 
-function listSyncedPosAccounts(token, since) {
-  const qs = since ? `?since=${encodeURIComponent(since)}` : '';
+function listSyncedPosAccounts(token, since, type) {
+  const params = new URLSearchParams();
+  if (since) params.set('since', since);
+  if (type) params.set('type', type);
+  const qs = params.size ? '?' + params.toString() : '';
   return request(token, 'GET', `/api/pos/accounts/synced${qs}`);
 }
 
+function listPurchases(token,params={}) {
+  const query = new URLSearchParams(params).toString();
+  return request(token,'GET','/api/pos/purchases' + (query ? '?' + query : ''));
+}
+
+// ─── Payment In / Out party lists — paginated warehouse API ─────────────────
+// Both endpoints support search + page/limit and return per-party
+// receivableBalance / payableBalance computed server-side.
+function listCustomersPage(token, params = {}) {
+  const qs = new URLSearchParams();
+  for (const k of ['balanceFilter','pointsOnly','sortBy','sortOrder']) if (params[k]) qs.set(k,params[k]);
+  if (params.search) qs.set('search', params.search);
+  qs.set('page', params.page || 1);
+  qs.set('limit', params.limit || 50);
+  return request(token, 'GET', `/api/warehouse/customers?${qs}`);
+}
+
+function listSuppliersPage(token, params = {}) {
+  const qs = new URLSearchParams();
+  if (params.search) qs.set('search', params.search);
+  qs.set('page', params.page || 1);
+  qs.set('limit', params.limit || 50);
+  return request(token, 'GET', `/api/warehouse/supplier?${qs}`);
+}
+
+function getWarehouseCustomer(token, id) {
+  return request(token, 'GET', `/api/warehouse/customers/${encodeURIComponent(id)}`);
+}
+
+function getWarehouseSupplier(token, id) {
+  return request(token, 'GET', `/api/warehouse/supplier/${encodeURIComponent(id)}`);
+}
+
 module.exports = {
+  listPurchases,
+  createPurchase: (token,body) => request(token,'POST','/api/pos/purchases',body),
+  payPurchase: (token,body) => request(token,'POST','/api/pos/purchase-payments',body),
+  listPurchasePayments: token => request(token,'GET','/api/pos/purchase-payments'),
   setActiveCompanyId,
   getActiveCompanyId,
   listTerminals,
@@ -580,7 +648,13 @@ module.exports = {
   getSalesPrintLayout,
   saveSalesPrintLayout,
   pullMasterData,
+  partyLedger: (token,kind,id,version,pageQuery) => request(token,'GET',
+    '/api/pos/ledger/'+kind+'/'+encodeURIComponent(id)+'?'+new URLSearchParams(pageQuery || {version})),
+  checkCatalog: (token, body) => request(token, 'POST', '/api/pos/sync/master-data/check', body),
   pushMasterData,
+  uploadProductPhoto(token, id, imageBase64) {
+    return request(token, 'PUT', `/api/pos/products/${encodeURIComponent(id)}/image`, { imageBase64 });
+  },
   publishMasterData,
   checkConnectivity,
   getProfile,
@@ -598,6 +672,10 @@ module.exports = {
   updateSale,
   voidSale,
   deleteSale,
+  binRequest,
+  moveItemToBin,
+  setItemStatus,
+  uploadLocalSale,
   convertToInvoice,
   getAuditLogs,
   saveReceiptSettings,
@@ -624,6 +702,8 @@ module.exports = {
   fetchSessionStatus,
   listCompanyUsers,
   updateCompanyUser,
+  updateUserPermissions,
+  createCompanyUser,
   addStockIn,
   addStockOut,
   listStockMovements,
@@ -633,4 +713,8 @@ module.exports = {
   syncPosAccounts,
   getPosAccountMappings,
   listSyncedPosAccounts,
+  listCustomersPage,
+  listSuppliersPage,
+  getWarehouseCustomer,
+  getWarehouseSupplier,
 };

@@ -6,7 +6,7 @@ function openSaleDetail(id) {
   return editPostedSale(id,true);
 }
 
-async function editPostedSale(id,viewOnly=false) {
+async function editPostedSale(id,viewOnly=false,{onSaved,onError}={}) {
   try {
     const result = await api.pos.getSale(id);
     if (!result?.success) throw Error(result?.message || 'Could not load invoice.');
@@ -17,11 +17,14 @@ async function editPostedSale(id,viewOnly=false) {
     else if (!sale.payments?.length || sale.payments.some(p=>/points|loyalty|store credit/i.test(p.paymentMethod)))
       reason = 'This payment type cannot be revised here.';
     else if (sale.items.some(i=>i.taxRate || i.batchNumber)) reason = 'Item taxes or batches cannot be revised.';
-    await openInvoiceEditor(sale,reason,viewOnly);
-  } catch (error) { showToast(error.message,'error'); }
+    await openInvoiceEditor(sale,reason,viewOnly,onSaved);
+  } catch (error) {
+    if (onError) onError(error);
+    else showToast(error.message,'error');
+  }
 }
 
-async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
+async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false,onSaved,{purchase=false,initialCustomer=null}={}) {
   const readOnlyReason=restriction || (viewOnly?'Read only':'');
   if (document.getElementById('invoice-editor')) return;
   const details = sale?.deviceInfo?.invoiceDetails || sale?.invoiceDetails || {};
@@ -31,12 +34,12 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
   const field = (key,value='',min=0,step='0.01') =>
     `<input type="number" name="${key}" aria-label="${key}" min="${min}" step="${step}" value="${value===''?'':Number(value??0)}">`;
   dlg.innerHTML = `<form autocomplete="off">
-    <header>Sale <span>${sale?'Edit invoice':'New invoice'}</span><button type="button" class="ie-link" aria-label="Close">✕</button></header>
+    <header>${purchase ? 'Purchase' : 'Sale'} <span>${sale?'Edit invoice':'New invoice'}</span><button type="button" class="ie-link" aria-label="Close">✕</button></header>
     <main>
       <div class="ie-party">
-        <label>Customer
+        <label>${purchase ? 'Supplier' : 'Customer'}
           <div style="display:flex;gap:6px;align-items:center;">
-            <input name="party" placeholder="Cash Sale · Search customer" style="flex:1;">
+            <input name="party" placeholder="${purchase ? 'Search supplier' : 'Cash Sale · Search customer'}" style="flex:1;">
             <button type="button" id="ie-add-customer" title="Add new customer" style="white-space:nowrap;padding:9px 11px;">＋ Add</button>
           </div>
           <small></small>
@@ -85,13 +88,14 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
   const f = form.elements;
   const num = input => Number(input.value || 0);
   const round = n => Math.round(n*100)/100;
-  let busy = false, dirty = false, pending, catalog = [], customer = sale?.customer || null;
+  let busy = false, dirty = false, pending, catalog = [], customer = sale?.customer || initialCustomer;
   if (sale?.customerId && !customer) customer = {id:sale.customerId,name:sale.customerName,phone:sale.customerPhone};
   let creditInfo = null;
   const oldParty = sale?.customerName || customer?.name || '';
   f.party.value = oldParty;
-  f.billing.value = details.billingAddress || '';
-  f.shippingAddress.value = details.shippingAddress || '';
+  const address = initialCustomer?.billingAddress || initialCustomer?.address;
+  f.billing.value = details.billingAddress || (typeof address==='string' ? address : address?.street) || '';
+  f.shippingAddress.value = details.shippingAddress || (typeof initialCustomer?.shippingAddress==='string' ? initialCustomer.shippingAddress : '');
   const deliv = sale?.deviceInfo?.deliveryDetails || details;
   f.transportName.value = deliv.transportName || '';
   f.riderName.value = deliv.riderName || '';
@@ -158,15 +162,33 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
   async function balance(c) {
     creditInfo=null;
     $('small').textContent='';
-    if (!c?.id) return;
+    if (!c?.id || purchase) return;
     const res = await api.pos.getCustomerCreditInfo(c.id).catch(()=>null);
     if (customer!==c || !res?.success) return;
     creditInfo=res.data;
     $('small').textContent='BAL: '+srMoney(creditInfo.outstandingBalance || 0);
   }
   balance(customer);
+  if (purchase) {
+    dlg.classList.add('ie-purchase');
+    dlg.querySelector('header span').textContent = 'New purchase invoice';
+    f.party.required = true;
+    f.billing.readOnly = true;
+    const reference = document.createElement('input');
+    reference.name = 'supplierInvoiceNo';
+    reference.placeholder = 'Supplier invoice number';
+    reference.setAttribute('aria-label','Supplier invoice number');
+    f.shippingAddress.replaceWith(reference);
+  }
   let cachedCustomers = null;
   suggest(f.party,async q=>{
+    if (purchase) {
+      if (!cachedCustomers) {
+        const result = await api.catalog.listSuppliers();
+        cachedCustomers = result?.data || [];
+      }
+      return cachedCustomers.filter(supplier=>smartMatch([supplier.name,supplier.phone,supplier.code],q)).slice(0,25);
+    }
     if (typeof window.searchCustomersSmart === 'function') {
       return [null, ...(await window.searchCustomersSmart(q, 25))];
     }
@@ -185,7 +207,7 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
     f.party.value=c?.name || '';
     const addr=c?.billingAddress || c?.address;
     f.billing.value=typeof addr==='string'?addr:addr?.street || '';
-    f.shippingAddress.value=typeof c?.shippingAddress==='string'?c.shippingAddress:'';
+    if (!purchase) f.shippingAddress.value=typeof c?.shippingAddress==='string'?c.shippingAddress:'';
     balance(c);
   },()=>{customer=null;balance(null);});
   $('#ie-add-customer').onclick=()=>{
@@ -291,7 +313,7 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
     tr.innerHTML=`<td><button class="ie-link" type="button" title="Remove row">×</button></td>
       <td><input placeholder="Search item, SKU or barcode" aria-label="Item"><small class="ie-offer"></small></td><td></td>
       <td>${field('qty',old?.quantity,0.001,0.001)}</td><td><select aria-label="Unit"><option>NONE</option></select></td>
-      <td>${field('rate',old?.unitPrice,0,'any')}</td><td>${field('off',old?.discount,0,'any')}</td><td></td>`;
+      <td>${field('rate',old?.unitPrice,0,'any')}</td><td>${field('off',old?.discountPct ?? old?.discount,0,'any')}</td><td></td>`;
     const [name,qty,rate,off]=tr.querySelectorAll('input');
     const unit=tr.querySelector('select');
     const row={tr,name,qty,rate,off,unit};
@@ -299,14 +321,15 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
     lines.push(row);
     function selectProduct(p,prior) {
       const u=resolveUom(p || prior);
-      const choices=p?ItemPricing.saleChoices(p):[];
+      const choices=p ? purchase ? [{...p,unitName:u.stockUnit,conversionFactor:1,sellingPrice:Number(p.costPrice || 0)}] : ItemPricing.saleChoices(p) : [];
       const unitChoices=new Map(choices.map(c=>[c.unitName,c]));
       const units=new Map(choices.map(c=>[c.unitName,Number(c.conversionFactor || 1)]));
       if (!p && prior?.unitName) units.clear();
       if (prior?.unitName && !units.has(prior.unitName)) units.set(prior.unitName,Number(prior.conversionFactor || 1));
       unit.replaceChildren(...Array.from(units.keys(),key=>new Option(key,key)));
-      unit.value=prior?.unitName || u.salesUnit;
-      name.value=prior?.productName || p.name;
+      unit.value=prior?.unitName || (purchase ? u.stockUnit : u.salesUnit);
+      if (purchase) { qty.min=1; qty.step=1; }
+      name.value=prior?.productName || p?.name || prior?.name || '';
       row.product=p;
       row.original=prior;
       row.units=units;
@@ -318,18 +341,14 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
       row.hint=()=>{
         const active=productForUnit() || p;
         const parts=[];
-        if (choices.length>1) {
-          const baseChoice=choices.find(c=>c.unitName.toLowerCase()===u.stockUnit.toLowerCase());
-          const packChoice=choices.find(c=>c.unitName.toLowerCase()===u.salesUnit.toLowerCase()) || choices[0];
-          if (packChoice && baseChoice && packChoice.unitName!==baseChoice.unitName) {
-            parts.push('1 '+packChoice.unitName+' = '+packChoice.conversionFactor+' '+baseChoice.unitName,
-              srMoney(baseChoice.sellingPrice)+' / '+baseChoice.unitName,
-              srMoney(packChoice.sellingPrice)+' / '+packChoice.unitName);
-          } else if (active && Number(active.conversionFactor)>1) {
-            parts.push('1 '+active.unitName+' = '+active.conversionFactor+' '+u.stockUnit);
+        if (p && !purchase) {
+          for (const choice of choices) {
+            const equation = conversionEquation(u.stockUnit, choice.unitName, Number(choice.conversionFactor));
+            if (equation) parts.push(equation);
           }
-        } else if (Number(prior?.conversionFactor)>1) {
-          parts.push('1 '+prior.unitName+' = '+prior.conversionFactor+' '+(prior.stockUnitName || 'stock units'));
+        } else if (prior?.unitName && prior.stockUnitName) {
+          const equation = conversionEquation(prior.stockUnitName, prior.unitName, Number(prior.conversionFactor));
+          if (equation) parts.push(equation);
         }
         const eligible=active?.wholesalePrice>0 && active.minWholesaleQty>0;
         const applied=eligible && num(qty)>=active.minWholesaleQty && num(rate)===Number(active.wholesalePrice);
@@ -342,7 +361,7 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
         const choice=productForUnit();
         if (!choice) return;
         row.productUnitId=choice.productUnitId;
-        if (!manual) rate.value=ItemPricing.price(choice,num(qty));
+        if (!manual) rate.value=purchase ? Number(p.costPrice || 0) : ItemPricing.price(choice,num(qty));
         rate.title=manual?'Manual price':choice.minWholesaleQty>0 && choice.wholesalePrice>0?
           'Wholesale '+srMoney(choice.wholesalePrice)+' at '+choice.minWholesaleQty+'+':'Retail price';
       }
@@ -353,7 +372,7 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
     }
     if (old) selectProduct(catalog.find(p=>p.id===old.productId),old);
     suggest(name,q=>catalog.filter(p=>smartMatch([p.name,p.sku,p.barcode,p.productCode,p.categoryName,p.subcategoryName],q)),
-      p=>[p.name,p.sku,srMoney(p.sellingPrice ?? p.price ?? 0)].filter(Boolean).join(' · '),
+      p=>[p.name,p.sku,srMoney(p.sellingPrice ?? p.price ?? 0)+' / '+resolveUom(p).salesUnit].filter(Boolean).join(' · '),
       p=>selectProduct(p),()=>{row.units=null;unit.replaceChildren(new Option('NONE'));qty.value=rate.value=off.value='';});
     tr.querySelector('button').onclick=()=>{
       dirty=true; lines.splice(lines.indexOf(row),1); tr.remove();
@@ -369,7 +388,7 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
     div.className='ie-payment';
     div.innerHTML=`<select aria-label="Payment method"></select>${field('paid',payment.amount)}<button type="button" class="ie-link" title="Remove payment">×</button>`;
     const method=div.querySelector('select'),amount=div.querySelector('input');
-    for (const type of new Set(['Cash','Card','Bank Transfer','Mobile Wallet','Cheque','Credit',payment.paymentMethod])) method.add(new Option(type));
+    for (const type of purchase ? ['Credit','Cash'] : new Set(['Cash','Card','Bank Transfer','Mobile Wallet','Cheque','Credit',payment.paymentMethod])) method.add(new Option(type));
     method.value=payment.paymentMethod;
     const row={method,amount,payment};
     paymentRows.push(row);
@@ -444,6 +463,30 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
     if (lines.some(r=>r.units && (!num(r.qty) || !r.rate.value))) return error('Enter a quantity and price for each item.');
     if (lines.some(r=>r.units && r.product && ItemPricing.packaged(r.product) && !Number.isInteger(num(r.qty))))
       return error('Enter a whole number of pieces or packs.');
+    if (purchase) {
+      if (!customer?.id) return error('Select a supplier.');
+      if (body.items.some(item=>!Number.isInteger(item.quantity))) return error('Enter whole stock quantities.');
+      const payload = {
+        supplierId:customer.id,
+        supplierInvoiceNo:f.supplierInvoiceNo.value.trim(),
+        payCash:body.payments[0]?.paymentMethod === 'Cash',
+        locationId:currentLocationId() || undefined,
+        notes:f.notes.value.trim(),
+        items:body.items.map(item=>({...item,discount:item.discountPct})),
+      };
+      const fingerprint=JSON.stringify(payload);
+      if (pending?.fingerprint!==fingerprint) pending={fingerprint,id:crypto.randomUUID()};
+      busy=true; form.inert=true; error('Saving…');
+      try {
+        const result=await api.pos.createPurchase({...payload,id:pending.id});
+        if (!result?.success || !result.data) throw Error(result?.message || 'Could not save purchase.');
+        dlg.close();
+        showToast('Purchase invoice saved','success');
+        if (onSaved) void onSaved(result.data);
+      } catch (err) { error(err.message); }
+      finally { busy=false; form.inert=false; }
+      return;
+    }
     if (!allowsNegativeStock()) {
       const needed = new Map();
       for (const item of body.items) {
@@ -509,24 +552,37 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false) {
     showToast(sale?'Invoice updated':'Invoice created','success');
     if (sale) void loadSalesRegister();
     else void loadCategoryProducts(selectedCategoryId);
-    await openSaleReceipt({...saved,printCopies:copies});
+    if (onSaved) {
+      void Promise.resolve().then(onSaved).catch(error => showToast(error.message,'error'));
+    } else {
+      await openSaleReceipt({...saved,printCopies:copies});
+    }
   }
   form.onsubmit=e=>{e.preventDefault();save();};
   dlg.showModal();
-  if (!sale) api.pos.getInvoiceSerial().then(res=>{
+  if (!sale && !purchase) api.pos.getInvoiceSerial().then(res=>{
     if (dlg.open && res?.success && res.data?.preview)
       $('.ie-meta b').textContent = res.data.preview;
   }).catch(()=>{});
   form.inert=true;
+  async function loadAvailableItems() {
+    const res = await api.catalog.listProducts({ activeOnly: true });
+    if (!dlg.open) return;
+    if (!res?.success) throw Error(res?.message || 'Could not load items.');
+    catalog = (res.data || []).filter(p => p.isActive === true && !p.isDeleted
+      && (purchase || (!isIngredientItem(p) && p.showInPos !== false)));
+  }
   try {
-    const res=await api.catalog.listProducts();
-    catalog=(res?.data || []).filter(p=>!isIngredientItem(p) && p.isActive!==false);
+    await loadAvailableItems();
+    void api.pos.syncMasterData({ push: false }).then(result => {
+      if (result?.success) return loadAvailableItems();
+    }).catch(() => {});
   } catch(err) { $('output').textContent=err.message; }
   form.inert=false;
   for (const item of sale?.items || []) addRow(item);
   while (!readOnlyReason && lines.length<3) addRow();
   if (sale) (sale.payments || []).forEach(addPayment);
-  else addPayment();
+  else addPayment(purchase ? {paymentMethod:'Credit'} : undefined);
   calculate();
   if (readOnlyReason) {
     $('header span').textContent='View invoice';

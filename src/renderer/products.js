@@ -77,7 +77,9 @@ function q() {
 
 function filteredProducts() {
   const needle = q();
+  const category = document.getElementById('prod-category-filter').value;
   return products.filter((p) => {
+    if (category && ![p.categoryId, p.subcategoryId || p.subCategoryId].includes(category)) return false;
     if (!needle) return true;
     const hay = [
       p.name,
@@ -131,7 +133,7 @@ function render() {
     return;
   }
   tableWrap.innerHTML = `<table>
-    <thead><tr><th>SKU</th><th>Name</th><th>Category</th><th>Supplier</th><th>Price</th>${isTaxEnabled() ? '<th>Tax</th>' : ''}<th>Stock</th><th>Actions</th></tr></thead>
+    <thead><tr><th>SKU</th><th>Name</th><th>Category</th><th>Supplier</th><th>Price</th>${isTaxEnabled() ? '<th>Tax</th>' : ''}<th>Stock</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>${rows.map((p) => `<tr>
       <td style="font-family:monospace;font-size:12px;">${p.sku || '—'}</td>
       <td><b>${p.name || '—'}</b></td>
@@ -139,7 +141,11 @@ function render() {
       <td>${p.supplierName || '—'}</td>
       <td>PKR ${Number(p.sellingPrice || 0).toFixed(2)}</td>
       ${isTaxEnabled() ? `<td>${Number(p.taxRate || 0) ? `${Number(p.taxRate).toFixed(2)}%` : '—'}</td>` : ''}
-      <td>${Number(p.currentStock || 0).toLocaleString()}</td>
+      <td>${Number(p.currentStock || 0).toLocaleString()} ${escapeAttr(p.stockUnitName || p.stockUnit || 'Pcs')}<br>
+        <small>${catalogUnitEquations([p]).filter(value => value.includes(' = ')).map(escapeAttr).join(' · ')}</small></td>
+      <td>${p.isActive === false ? 'Inactive' : 'Active'}<br>
+        <button class="btn-refresh" type="button" data-status-item="${p.id}">${p.isActive === false ? 'Activate' : 'Deactivate'}</button>
+      </td>
       <td>
         <button class="icon-btn" data-edit="${p.id || p._id}">✎</button>
         <button class="icon-btn" data-del="${p.id || p._id}">🗑</button>
@@ -475,6 +481,9 @@ function bindCodeActions() {
 }
 
 function renderForm() {
+  const selectedStockUnit = editing?.stockUnitName || editing?.stockUnit || '';
+  const stockUnits = [...new Set([...(settingsData.stockUnit || []).map(u => u.name), selectedStockUnit])].filter(Boolean);
+
   const selectedCat = resolveParentCategoryId(editing);
   const selectedSub = String(editing?.subcategoryId || editing?.subCategoryId || editing?.subCategory || '');
   const subCategories = selectedCat ? getSubCategories(selectedCat) : [];
@@ -614,7 +623,7 @@ function renderForm() {
             <label>Stock Unit</label>
             <select id="f-stock-unit">
               <option value="">Select unit...</option>
-              ${(settingsData.stockUnit || []).map(u => `<option value="${u.name}" ${editing?.stockUnit === u.name ? 'selected' : ''}>${u.name}</option>`).join('')}
+              ${stockUnits.map(unit => `<option value="${escapeAttr(unit)}" ${selectedStockUnit === unit ? 'selected' : ''}>${escapeAttr(unit)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
@@ -664,11 +673,10 @@ function renderForm() {
             <input type="text" id="f-model-number" value="${escapeAttr(editing?.modelNumber || '')}" />
           </div>
           <div class="field">
-            <label>Supplier *</label>
-            <select id="f-supplier" required>
-              <option value="">Select supplier...</option>
-              ${suppliers.map(s => `<option value="${s._id || s.id}" ${(editing?.supplierId === s._id || editing?.supplierId === s.id) ? 'selected' : ''}>${escapeAttr(s.name)}</option>`).join('')}
-            </select>
+            <label for="f-supplier-pick">Supplier *</label>
+            <input id="f-supplier" type="hidden" value="${escapeAttr(editing?.supplierId || '')}">
+            <button class="btn-refresh" id="f-supplier-pick" type="button">${escapeAttr(editing?.supplierName ||
+              suppliers.find(row => String(row.id || row._id) === String(editing?.supplierId))?.name || 'Select supplier…')}</button>
           </div>
           <div class="field">
             <label>Supplier SKU</label>
@@ -1039,6 +1047,17 @@ function renderForm() {
     });
   }
 
+  const supplierButton = document.getElementById('f-supplier-pick');
+  const supplierField = document.getElementById('f-supplier');
+  supplierButton.onclick = async () => {
+    const choice = await chooseItemSupplier(suppliers, supplierField.value);
+    if (!choice || !supplierButton.isConnected) return;
+    const id = String(choice.id || choice._id || '');
+    if (id && !suppliers.some(row => String(row.id || row._id) === id)) suppliers.push(choice);
+    supplierField.value = id;
+    supplierButton.textContent = choice.name || 'Select supplier…';
+  };
+
   void refreshCodePreviews();
 }
 
@@ -1078,6 +1097,7 @@ async function handleFormSubmit(e) {
     taxRate: isTaxEnabled() ? (Number(document.getElementById('f-tax-rate')?.value) || 0) : 0,
     taxType: isTaxEnabled() ? (document.getElementById('f-tax-type')?.value || defaultCompanyTaxType()) : '',
     stockUnit: document.getElementById('f-stock-unit').value,
+    stockUnitName: document.getElementById('f-stock-unit').value,
     currentStock: Number(document.getElementById('f-current-stock').value) || 0,
     minimumStock: Number(document.getElementById('f-minimum-stock').value) || 0,
     maximumStock: Number(document.getElementById('f-maximum-stock').value) || 0,
@@ -1086,7 +1106,7 @@ async function handleFormSubmit(e) {
     subCategory: document.getElementById('f-subcategory').value,
     brand: document.getElementById('f-brand').value.trim(),
     modelNumber: document.getElementById('f-model-number').value.trim(),
-    supplierId: document.getElementById('f-supplier').value,
+    supplierId: document.getElementById('f-supplier').value || null,
     supplierName: (suppliers.find((s) => String(s.id || s._id) === document.getElementById('f-supplier').value) || {}).name || '',
     supplierSku: document.getElementById('f-supplier-sku').value.trim(),
     leadTime: Number(document.getElementById('f-lead-time').value) || 0,
@@ -1175,6 +1195,7 @@ async function reload() {
   }
 
   products = Array.isArray(res?.data) ? res.data : [];
+  fillItemCategoryFilter(document.getElementById('prod-category-filter'), products);
   console.log('[products] products loaded:', products.length);
 
   // If empty, show message — user should press Sync to load from cloud
@@ -1241,6 +1262,22 @@ document.addEventListener('keydown', (e) => {
 });
 
 tableWrap.addEventListener('click', async (e) => {
+  const statusButton = e.target.closest('[data-status-item]');
+  if (statusButton) {
+    const product = products.find(row => row.id === statusButton.dataset.statusItem);
+    if (!product || statusButton.disabled) return;
+    statusButton.disabled = true;
+    try {
+      const result = await api.catalog.setProductStatus(product.id, product.isActive === false);
+      if (!result?.success) throw Error(result?.message || 'Could not update item status');
+      await reload();
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      statusButton.disabled = false;
+    }
+    return;
+  }
   const editBtn = e.target.closest('[data-edit]');
   const delBtn = e.target.closest('[data-del]');
   if (editBtn) {
@@ -1248,9 +1285,10 @@ tableWrap.addEventListener('click', async (e) => {
     const product = products.find(p => (p.id || p._id) === id);
     if (product) openForm(product);
   }
-  if (delBtn && confirm('Delete this item?')) {
+  if (delBtn && confirm('Move this item to the company Bin?')) {
     const id = delBtn.getAttribute('data-del');
-    await api.catalog.deleteProduct(id);
+    const result = await api.catalog.deleteProduct(id);
+    if (!result?.success) return alert(result?.message || 'Could not move item to Bin');
     await reload();
   }
 });
@@ -1346,6 +1384,21 @@ reload().catch((err) => {
 });
 
 // Location picker + settings load in the background, off the critical path.
+api.pos.syncMasterData({ push: false }).then(result => {
+  if (result?.success && result.changes?.products) return reload();
+}).catch(error => console.warn('[products] catalog refresh failed:', error));
 initLocationPicker()
   .then(() => loadSettings())
   .catch((err) => console.error('[products] boot error (non-fatal):', err));
+bindPosBin('items-bin', 'items', reload);
+
+document.getElementById('prod-category-filter').addEventListener('change', () => {
+  prodListPage = 1;
+  render();
+});
+const unitsDialog = document.getElementById('units-dialog');
+const catalogUnitsView = bindCatalogUnits(unitsDialog);
+document.getElementById('btn-units').addEventListener('click', () => {
+  unitsDialog.showModal();
+  catalogUnitsView.load(true);
+});

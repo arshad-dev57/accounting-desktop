@@ -294,7 +294,6 @@ form.addEventListener('submit', async (e) => {
   await reload();
 });
 
-// Boot
 if (!api) {
   tableWrap.innerHTML = '<div class="empty" style="color:#b91c1c;">Desktop API not available.</div>';
 } else {
@@ -302,3 +301,4 @@ if (!api) {
     tableWrap.innerHTML = `<div class="empty" style="color:#b91c1c;">${err.message}</div>`;
   });
 }
+

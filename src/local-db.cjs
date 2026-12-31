@@ -773,6 +773,8 @@ function addDailyClosing(snapshot = {}) {
 }
 
 module.exports = {
+  readPartyStatements: () => readJson('party-statements.json', {}),
+  savePartyStatements: data => writeJson('party-statements.json', data),
   initialize,
   setCompanyScope,
   getActiveCompanyId,

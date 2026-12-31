@@ -266,7 +266,7 @@
     const dt = new Date(sale.createdAt || sale.date);
     const date = isNaN(dt) ? '—' : dt.toLocaleDateString('en-GB');
     const time = isNaN(dt) ? '—' : dt.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
-    const title = selected === 'sales_tax' ? 'SALES TAX INVOICE' : 'Sale Invoice';
+    const title = sale.isPurchase ? 'Purchase Invoice' : selected === 'sales_tax' ? 'SALES TAX INVOICE' : 'Sale Invoice';
     const header = headerHtml(selected, company, title, 'Invoice No', invoiceNo(sale), 'Date', date);
     const fields = ['Transport Name','Rider Name','Delivery Date','Delivery Location','Contact Number'];
     const row = (label,value,points=false) => '<tr><td>'+esc(label)+'</td><td class="right">'+
@@ -280,7 +280,7 @@
         '</td><td>'+(count ? amount/count : 0).toFixed(2)+'</td><td>'+money(amount)+'</td></tr>';
     }).join('');
     return '<section class="invoice">'+ header +
-      '<div class="info"><div><h3>Bill To</h3><b>'+esc(customerName(sale))+'</b>'+
+      '<div class="info"><div><h3>'+(sale.isPurchase?'Supplier':'Bill To')+'</h3><b>'+esc(customerName(sale))+'</b>'+
       (details.billingAddress?'<br>'+esc(details.billingAddress):'')+
       (details.shippingAddress?'<br>Ship to: '+esc(details.shippingAddress):'')+'<br>Contact No. '+esc(sale.customerPhone || sale.customer?.phone || '—')+'</div>'+
       '<div><h3>Transportation Details</h3>'+fields.map(key=>esc(key)+': '+esc(transport[key] || '—')).join('<br>')+'</div>'+
@@ -292,10 +292,10 @@
       '<div><h3>Amounts</h3><table class="amounts">'+row('Sub Total',saleSubtotal(sale))+
       (saleDiscount(sale)?row('Discount',-saleDiscount(sale)):'')+(saleTax(sale)?row('Tax',saleTax(sale)):'')+
       Object.entries(charges).filter(([,v])=>num(v)).map(([k,v])=>row(k.charAt(0).toUpperCase()+k.slice(1),v)).join('')+
-      '<tbody class="sum">'+row('Total',total)+'</tbody>'+row('Received',received + (details.cashChange ? change : 0))+
-      (change?row('Change',change):'')+row('Balance',due)+row('Previous Balance',previous)+row('Current Balance',previous+due)+
+      '<tbody class="sum">'+row('Total',total)+'</tbody>'+row(sale.isPurchase?'Paid':'Received',received + (details.cashChange ? change : 0))+
+      (change?row('Change',change):'')+row(sale.isPurchase?'Payable':'Balance',due)+(sale.isPurchase?'':row('Previous Balance',previous)+row('Current Balance',previous+due)+
       row('Earned Points',details.earnedPoints ?? sale.loyaltyEarned ?? sale.loyaltyPoints,true)+
-      row('Available Points',details.availablePoints,true)+'</table></div></div>'+
+      row('Available Points',details.availablePoints,true))+'</table></div></div>'+
       (sale.notes?'<p class="notes">Note: '+esc(sale.notes)+'</p>':'')+'</section>';
   }
 
@@ -312,7 +312,7 @@
   function buildInvoicesHtml(sales, layout, branding) {
     const selected = isLayout(layout) ? layout : loadLayout();
     const company = branding || brandingFromReceipt();
-    return wrapDocument(selected, 'Sale Invoice', sales.map(s=>invoiceBody(s,selected,company)).join(''));
+    return wrapDocument(selected, sales.every(s=>s.isPurchase) ? 'Purchase Invoice' : 'Sale Invoice', sales.map(s=>invoiceBody(s,selected,company)).join(''));
   }
 
   function buildInvoiceHtml(sale, layout, branding) {

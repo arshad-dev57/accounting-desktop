@@ -339,12 +339,19 @@ function openSuppDetail(id) {
       </div>
       <div class="supp-form-actions">
         <button type="button" class="btn-nav-action ghost" data-supp-close>Close</button>
-        <button type="button" class="btn-nav-action" id="supp-detail-edit">Edit</button>
+        <button type="button" class="btn-nav-action" id="supp-ledger">View ledger</button>
+        <button type="button" class="btn-nav-action" id="supp-payment-out">Payment Out</button>
+        <button type="button" class="btn-nav-action" id="supp-detail-edit" >Edit</button>
       </div>
     </div>`;
   modal.querySelectorAll('[data-supp-close]').forEach((el) => {
     el.addEventListener('click', closeSuppDetail);
   });
+  document.getElementById('supp-ledger').onclick = () => window.openPartyLedger('supplier', id);
+  document.getElementById('supp-payment-out').onclick = () => {
+    closeSuppDetail();
+    window.openPaymentOut(id);
+  };
   document.getElementById('supp-detail-edit')?.addEventListener('click', () => {
     closeSuppDetail();
     openSuppForm(s);

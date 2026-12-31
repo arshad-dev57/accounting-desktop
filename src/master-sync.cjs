@@ -196,12 +196,13 @@ async function pushPendingStockMovements(accessToken) {
 }
 
 async function pushPendingCatalog(accessToken) {
-  const pending = masterSqlite.listPendingSync();
+  const company = posApi.getActiveCompanyId();
+  let pending = masterSqlite.listPendingSync();
   const total =
     pending.categories.length + pending.subcategories.length + pending.products.length;
   const pendingSuppliers = masterSqlite.listPendingSuppliers();
   const pendingStock = masterSqlite.listPendingStockMovements();
-  if (!total && !pendingSuppliers.length && !pendingStock.length) {
+  if (!total && !pendingSuppliers.length && !pendingStock.length && !masterSqlite.pendingPhotoIds().length) {
     return {
       success: true,
       pushed: false,
@@ -223,6 +224,9 @@ async function pushPendingCatalog(accessToken) {
   let catalogSummary = { categories: 0, subcategories: 0, products: 0, failed: 0 };
   let mapping = {};
 
+  const suppPush = await pushPendingSuppliers(accessToken);
+  if (suppPush.pushed) pending = masterSqlite.listPendingSync();
+
   if (total) {
     const res = await posApi.pushMasterData(accessToken, pending);
     if (!res.success) {
@@ -236,14 +240,40 @@ async function pushPendingCatalog(accessToken) {
     }
 
     const data = res.data || { pushed: [], mapping: {} };
-    masterSqlite.markSynced(data);
+    masterSqlite.markSynced(data, pending);
     if (Array.isArray(data?.pushed?.failed)) masterSqlite.markFailed(data.pushed.failed);
     masterSqlite.reloadFromDisk();
     catalogSummary = data.summary || data.pushed || catalogSummary;
     mapping = data.mapping || {};
   }
 
-  const suppPush = await pushPendingSuppliers(accessToken);
+  // Upload separately after id mapping so new items use their real cloud id.
+  let photos = 0;
+  const errors = [];
+  const changedCompany = { success: false, message: 'Company changed during photo sync' };
+  if (company !== posApi.getActiveCompanyId()) return changedCompany;
+  for (const id of masterSqlite.pendingPhotoIds()) {
+    const job = masterSqlite.pendingPhotoById(id);
+    if (!job) continue;
+    const base64 = job.image.split(',')[1];
+    if (!base64 || Buffer.byteLength(base64, 'base64') > 5 * 1024 * 1024) {
+      errors.push(`${job.name}: invalid photo or larger than 5 MB`);
+      continue;
+    }
+    const res = await posApi.uploadProductPhoto(accessToken, id, base64);
+    if (company !== posApi.getActiveCompanyId()) return changedCompany;
+    if (!res.success || !res.data?.url) {
+      errors.push(`${job.name}: ${res.message || 'missing photo URL'}`);
+      continue;
+    }
+    masterSqlite.finishPhoto(id, job.image, res.data.url);
+    photos++;
+  }
+  if (errors.length) return {
+    success: false, code: 'PHOTO_PUSH_FAILED',
+    message: `${errors.length} photo(s) pending. ${errors[0]}`,
+    summary: { ...catalogSummary, photos, failed: errors.length + (catalogSummary.failed || 0) },
+  };
   if (!suppPush.success && !total) {
     return {
       success: false,
@@ -259,7 +289,7 @@ async function pushPendingCatalog(accessToken) {
     pushed: true,
     mapping,
     summary: {
-      ...catalogSummary,
+      ...catalogSummary, photos,
       suppliers: suppPush.pushed || 0,
       stockMovements: stockPush.pushed || 0,
       failed: (catalogSummary.failed || 0) + (suppPush.failed || 0) + (stockPush.failed || 0),
@@ -267,154 +297,6 @@ async function pushPendingCatalog(accessToken) {
     supplierPush: suppPush,
     stockPush,
   };
-}
-
-function flattenCategories(nodes, inheritedParent = null, into = { categories: [], subcategories: [] }) {
-  for (const node of nodes || []) {
-    const id = node.id || node._id;
-    if (!id) continue;
-    const parentId = node.parentId || inheritedParent || null;
-    // Do not seed category/subcategory images from cloud — they stay POS-local
-    if (!parentId) {
-      into.categories.push({
-        id,
-        name: node.name,
-        code: node.code || '',
-        description: node.description || '',
-        isDeleted: node.isDeleted === true || node.isActive === false,
-        isActive: node.isActive !== false,
-        updatedAt: node.updatedAt,
-      });
-    } else {
-      into.subcategories.push({
-        id,
-        categoryId: parentId,
-        name: node.name,
-        code: node.code || '',
-        description: node.description || '',
-        isDeleted: node.isDeleted === true || node.isActive === false,
-        isActive: node.isActive !== false,
-        updatedAt: node.updatedAt,
-      });
-    }
-    const kids = node.children || node.subCategories || [];
-    flattenCategories(kids, id, into);
-  }
-  return into;
-}
-
-function unwrapRows(res) {
-  const raw = res?.data;
-  if (Array.isArray(raw)) return raw;
-  if (Array.isArray(raw?.data)) return raw.data;
-  if (Array.isArray(raw?.products)) return raw.products;
-  if (Array.isArray(raw?.categories)) return raw.categories;
-  if (Array.isArray(raw?.customers)) return raw.customers;
-  if (Array.isArray(raw?.suppliers)) return raw.suppliers;
-  return [];
-}
-
-function mapLiveProduct(p) {
-  const id = p.id || p._id;
-  if (!id) return null;
-  const categoryId = p.categoryId || p.category?.id || null;
-  const parentId = p.category?.parentId || null;
-  const image = p.mainImage || (Array.isArray(p.images) && p.images[0]) || '';
-  const mapped = {
-    id,
-    categoryId: parentId || categoryId,
-    subcategoryId: p.subcategoryId || p.subCategoryId || (parentId ? categoryId : null),
-    name: p.name,
-    sku: p.sku || '',
-    barcode: p.barcodeNumber || p.barcode || '',
-    price: Number(p.sellingPrice ?? p.price ?? 0),
-    sellingPrice: Number(p.sellingPrice ?? p.price ?? 0),
-    ...(p.wholesalePrice != null && { wholesalePrice: Number(p.wholesalePrice) }),
-    ...(p.minWholesaleQty != null && { minWholesaleQty: Number(p.minWholesaleQty) }),
-    costPrice: Number(p.costPrice ?? p.cost_price ?? p.landingCost ?? 0),
-    taxRate: Number(p.taxRate || 0),
-    taxType: p.taxType || 'Exclusive',
-    currentStock: Number(p.currentStock ?? p.availableStock ?? 0),
-    openingStockPosted: p.openingStockPosted === true || p.opening_stock_posted === true,
-    brandName: p.brandName || p.brand || '',
-    tags: Array.isArray(p.tags) ? p.tags : (p.tags ? String(p.tags).split(',').map((t) => t.trim()).filter(Boolean) : []),
-    stockUnitName: p.stockUnitName || p.stockUnit || 'Pcs',
-    stockUnit: p.stockUnit || p.stockUnitName || 'Pcs',
-    purchaseUnitName: p.purchaseUnitName || p.stockUnitName || p.stockUnit || 'Pcs',
-    salesUnitName: p.salesUnitName || p.salesUnit || p.stockUnitName || p.stockUnit || 'Pcs',
-    purchaseConversionFactor: Number(p.purchaseConversionFactor ?? 1) || 1,
-    salesConversionFactor: Number(p.salesConversionFactor ?? 1) || 1,
-    allowFractionalQty: Boolean(p.allowFractionalQty),
-    hasExpiry: Boolean(p.hasExpiry),
-    isBatchManaged: Boolean(p.isBatchManaged),
-    isSerialManaged: Boolean(p.isSerialManaged),
-    isExpiryManaged: Boolean(p.isExpiryManaged || p.hasExpiry),
-    expiryDate: p.expiryDate || null,
-    manufacturingDate: p.manufacturingDate || null,
-    batchNumber: p.batchNumber || null,
-    shelfLifeDays: Number(p.shelfLifeDays ?? p.shelfLife ?? 0) || 0,
-    units: Array.isArray(p.units)
-      ? p.units
-      : Array.isArray(p.productUnits)
-        ? p.productUnits
-        : undefined,
-    productUnits: Array.isArray(p.productUnits)
-      ? p.productUnits
-      : Array.isArray(p.units)
-        ? p.units
-        : undefined,
-    isDeleted: p.isActive === false,
-    isActive: p.isActive !== false,
-    updatedAt: p.updatedAt,
-  };
-  // Only set when cloud actually has values — avoid default READY_ITEM wiping local MENU_ITEM
-  if (p.itemType) mapped.itemType = String(p.itemType).toUpperCase();
-  if (p.trackInventory !== undefined && p.trackInventory !== null) {
-    mapped.trackInventory = p.trackInventory !== false;
-  }
-  if (p.showInPos !== undefined && p.showInPos !== null) {
-    mapped.showInPos = p.showInPos !== false;
-  }
-  if (image) {
-    mapped.mainImage = image;
-    mapped.image = image;
-  }
-  return mapped;
-}
-
-async function seedFromLiveApis(accessToken, locationId) {
-  const [catsRes, prodRes, custRes, suppRes] = await Promise.all([
-    posApi.fetchAllCategories(accessToken),
-    posApi.fetchAllProducts(accessToken, locationId),
-    posApi.fetchAllCustomers(accessToken),
-    posApi.fetchAllSuppliers(accessToken),
-  ]);
-  if (!prodRes.success) return prodRes;
-  const catRows = unwrapRows(catsRes);
-  const prodRows = unwrapRows(prodRes);
-  const custRows = unwrapRows(custRes);
-  const suppRows = unwrapRows(suppRes);
-  console.log('[sync] live suppliers', suppRows.length, suppRes?.success, suppRes?.message || '');
-  const flat = flattenCategories(catRows);
-  const products = prodRows.map(mapLiveProduct).filter(Boolean);
-  if (!flat.categories.length && !products.length && !custRows.length && !suppRows.length) {
-    return { success: false, message: 'Live catalog APIs returned no catalog rows' };
-  }
-  masterSqlite.applyPage({
-    categories: flat.categories,
-    subcategories: flat.subcategories,
-    products,
-    inactiveProducts: prodRes.inactiveProducts,
-    customers: custRows,
-    suppliers: suppRows,
-    nextCursor: masterSqlite.getCursor() || '',
-  });
-
-  if (custRows.length) localDb.saveCustomers(custRows);
-  if (prodRows.length) {
-    try { localDb.saveProducts(prodRows); } catch (_) { /* ignore */ }
-  }
-  return { success: true, recovered: true, pages: 1, counts: masterSqlite.counts() };
 }
 
 async function syncMasterData(accessToken, locationId, opts = {}) {
@@ -425,167 +307,50 @@ async function syncMasterData(accessToken, locationId, opts = {}) {
     if (!pushed.success) return pushed;
   }
 
-  let cursor = masterSqlite.getCursor() || '';
+  const cursor = masterSqlite.getCursor() || '';
+  const company = posApi.getActiveCompanyId();
+  const check = await posApi.checkCatalog(accessToken, { cursor });
+  if (!check.success) return check;
+  const { changes: manifest, nextCursor } = check.data || {};
+  const changes = {};
   let pages = 0;
-  let recovered = false;
-
-  const pull = (next) => posApi.pullMasterData(accessToken, next, 200);
-
-  let res = await pull(cursor);
-  if (!res.success && res.code === 'CURSOR_INVALID') {
-    masterSqlite.resetCursor();
-    cursor = '';
-    recovered = true;
-    res = await pull('');
-  }
-  if (!res.success) {
-    if (!opts.snapshotOnly && !masterSqlite.counts().products) {
-      const fallback = await seedFromLiveApis(accessToken, locationId);
-      if (fallback.success) return fallback;
-    }
-    return {
-      success: false,
-      retryable: res.retryable !== false && res.status !== 401,
-      status: res.status,
-      code: res.code,
-      message: res.message || 'Master data sync failed',
-    };
-  }
-
-  while (true) {
-    const page = res.data || res;
-    masterSqlite.applyPage({
-      categories: page.categories || [],
-      subcategories: page.subcategories || [],
-      products: page.products || [],
-      nextCursor: page.nextCursor,
-    });
-    pages += 1;
-    if (!page.hasMore) {
-      const counts = masterSqlite.counts();
-      // refreshCatalog owns the single full download after the cursor pull.
-      if (opts.snapshotOnly) return { success: true, recovered, pages, cursor: page.nextCursor, counts };
-      const live = await seedFromLiveApis(accessToken, locationId);
-      return {
-        success: true,
-        recovered,
-        pages,
-        cursor: page.nextCursor,
-        counts: live.success ? live.counts : masterSqlite.counts(),
-        liveMerged: live.success,
-      };
-    }
-    res = await pull(page.nextCursor);
-    if (!res.success) {
-      return {
-        success: false,
-        retryable: res.retryable !== false && res.status !== 401,
-        status: res.status,
-        code: res.code,
-        message: res.message || 'Master data sync failed mid-page',
-        pages,
-      };
+  const incomplete = { success: false, retryable: true, message: 'Incomplete catalog check' };
+  if (!nextCursor || company !== posApi.getActiveCompanyId()) return incomplete;
+  for (const table of ['categories', 'subcategories', 'products', 'customers', 'suppliers']) {
+    if (!Array.isArray(manifest?.[table])) return incomplete;
+    const missing = masterSqlite.missingVersions(table, manifest[table]);
+    changes[table] = missing.length;
+    for (let i = 0; i < missing.length; i += 200) {
+      const ids = missing.slice(i, i + 200);
+      const res = await posApi.checkCatalog(accessToken, { table, ids });
+      if (!res.success) return res;
+      if (company !== posApi.getActiveCompanyId() || !Array.isArray(res.data)
+          || !ids.every(id => res.data.some(row => row.id === id))) return incomplete;
+      masterSqlite.applyPage({
+        [table]: res.data.map(row => ({ ...row, syncStatus: 'SYNCED' })),
+      });
+      pages++;
     }
   }
+  if (changes.customers) localDb.saveCustomers(masterSqlite.searchCustomers({ limit: -1 }));
+  masterSqlite.applyPage({ nextCursor });
+  return { success: true, changes, pages, cursor: nextCursor, counts: masterSqlite.counts() };
 }
 
 async function refreshCatalog(accessToken, locationId, opts = {}) {
   const conn = await checkOnline(accessToken);
-  if (!conn.online) {
-    return offlineResult(conn);
-  }
-
-  // Preserve POS-local images + restaurant item types across refresh
-  let localOverlay = null;
-  try {
-    localOverlay = masterSqlite.snapshotLocalPosOverlays();
-  } catch (err) {
-    console.warn('[sync] overlay snapshot failed:', err.message);
-  }
-
-  // Get-from-Cloud sets push:false so download never uploads pending rows.
-  if (opts.push !== false) {
-    let push = { success: true };
-    try {
-      push = await pushPendingCatalog(accessToken);
-    } catch (err) {
-      push = { success: false, retryable: true, code: 'PUSH_FAILED', message: err.message };
-    }
-    if (!push.success) {
-      console.warn('[sync] refresh aborted — push failed, local unsynced data preserved:', push.message);
-      return {
-        success: false,
-        retryable: push.retryable !== false && push.status !== 401,
-        status: push.status,
-        code: push.code || 'PUSH_FAILED',
-        message: `Sync failed before refresh (${push.message || 'upload error'}). Local unsynced records are preserved and will retry on the next sync.`,
-      };
-    }
-  }
-
-  // Do NOT clearCatalog() — that wiped category/product images and MENU_ITEM types.
-  // Merge pull + live APIs, then restore any local-only overlays.
-  const snapshot = await syncMasterData(accessToken, locationId, { push: false, snapshotOnly: true });
-  const live = await seedFromLiveApis(accessToken, locationId);
-  if (localOverlay) {
-    try {
-      masterSqlite.restoreLocalPosOverlays(localOverlay);
-    } catch (err) {
-      console.warn('[sync] overlay restore failed:', err.message);
-    }
-  }
-  // applyPage and restoreLocalPosOverlays already persist the open database.
-  if (live.success) {
-    const counts = masterSqlite.counts();
-    const tree = masterSqlite.getCategoryTree();
-    return {
-      success: true,
-      refreshed: true,
-      counts,
-      data: tree,
-      tree,
-      snapshotSuccess: snapshot.success,
-      liveSuccess: live.success,
-      pages: snapshot.pages || live.pages || 0,
-    };
-  }
-  return live;
+  if (!conn.online) return offlineResult(conn);
+  const result = await syncMasterData(accessToken, locationId, opts);
+  if (!result.success) return result;
+  const tree = masterSqlite.getCategoryTree();
+  return { ...result, refreshed: true, data: tree, tree };
 }
 
 async function syncBidirectional(accessToken, opts = {}) {
-  const conn = await checkOnline(accessToken);
-  if (!conn.online) return offlineResult(conn);
-
-  const pending = masterSqlite.listPendingSync();
-  const total = pending.categories.length + pending.subcategories.length + pending.products.length;
-
-  let pushSummary = { categories: 0, subcategories: 0, products: 0, failed: 0 };
-  if (total) {
-    const res = await posApi.publishMasterData(accessToken, pending);
-    if (!res.success) {
-      return {
-        success: false,
-        retryable: res.retryable !== false && res.status !== 401,
-        status: res.status,
-        code: res.code || 'SYNC_FAILED',
-        message: res.message || 'Bidirectional sync failed',
-      };
-    }
-    const data = res.data || {};
-    masterSqlite.markSynced(data);
-    if (Array.isArray(data?.pushed?.failed)) masterSqlite.markFailed(data.pushed.failed);
-    pushSummary = data?.phase?.push || data?.summary || {};
-  }
-  masterSqlite.reloadFromDisk();
-  const counts = masterSqlite.counts();
-  return {
-    success: true,
-    online: true,
-    pushed: total > 0,
-    summary: pushSummary,
-    pendingAfter: masterSqlite.pendingCounts(),
-    counts,
-  };
+  const push = await pushPendingCatalog(accessToken);
+  if (!push.success) return push;
+  const pull = await syncMasterData(accessToken, '', { push: false });
+  return { ...push, ...pull, pendingAfter: masterSqlite.pendingCounts() };
 }
 
 module.exports = { syncMasterData, refreshCatalog, syncBidirectional, checkOnline, pushPendingCatalog };

@@ -16,7 +16,7 @@ ipcMain.on('invoice-file:action',(event,action)=>{
     new ShareMenu({filePaths:[file.path]}).popup({window:file.win});
 });
 
-async function shareInvoicePdf(parent,bytes,filename,phone) {
+async function shareInvoiceFile(parent,bytes,filename,phone) {
   const dir=await fs.mkdtemp(path.join(app.getPath('temp'),'invoice-pdf-'));
   const file=path.join(dir,filename);
   const cleanup=()=>fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
@@ -25,7 +25,7 @@ async function shareInvoicePdf(parent,bytes,filename,phone) {
     await fs.writeFile(file,bytes,{mode:0o600});
     const icon=await app.getFileIcon(file);
     win=new BrowserWindow({width:400,height:300,show:false,alwaysOnTop:true,
-      title:'WhatsApp PDF',autoHideMenuBar:true,resizable:false,
+      title:'WhatsApp attachment',autoHideMenuBar:true,resizable:false,
       webPreferences:{preload:path.join(__dirname,'invoice-file-preload.cjs'),
         sandbox:true,nodeIntegration:false,contextIsolation:true}});
     const contents=win.webContents;
@@ -57,4 +57,4 @@ async function shareInvoicePdf(parent,bytes,filename,phone) {
     throw err;
   }
 }
-module.exports={shareInvoicePdf};
+module.exports={shareInvoiceFile,shareInvoicePdf:shareInvoiceFile};

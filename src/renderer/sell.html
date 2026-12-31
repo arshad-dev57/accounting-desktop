@@ -691,6 +691,12 @@
         font-size: 11px;
         color: var(--muted);
       }
+      .prod-card-desc {
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
       .prod-card-price {
         font-size: 15px;
         font-weight: 800;
@@ -708,6 +714,8 @@
         flex-direction: column;
         height: 100%;
         min-height: 0;
+        min-width: 0;
+        container: sell-cart / inline-size;
         overflow: hidden;
       }
       .customer-selector,
@@ -721,6 +729,8 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
       }
       .cart-header h3 {
         margin: 0;
@@ -848,7 +858,7 @@
       }
       .custom-line-grid {
         display: grid;
-        grid-template-columns: 1.5fr 0.9fr 56px auto auto;
+        grid-template-columns: 1.3fr 1fr 0.8fr 56px auto auto;
         gap: 6px;
         align-items: center;
       }
@@ -883,7 +893,7 @@
       /* Cart Scroll List — min-height:0 so flex can shrink without hiding lines */
       .cart-items-list {
         flex: 1 1 0;
-        min-height: 120px;
+        min-height: 0;
         overflow-y: auto;
         padding: 12px;
         background-color: #f8fafc;
@@ -899,9 +909,14 @@
         gap: 6px;
       }
       .cart-item-row-top {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        gap: 10px;
+      }
+      .cart-item-info {
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
       .cart-item-info b {
         font-size: 13px;
@@ -912,25 +927,58 @@
         font-size: 11px;
         color: var(--muted);
       }
-      .cart-item-total {
-        font-weight: 800;
-        font-size: 14px;
-        color: var(--brand);
+      .cart-item-desc {
+        display: block;
       }
-      .cart-item-controls {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-top: 4px;
-      }
-      .cart-item-qty {
+      .cart-item-summary {
         display: flex;
         align-items: center;
         gap: 6px;
       }
+      .cart-item-total {
+        font-weight: 800;
+        font-size: 14px;
+        color: var(--brand);
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .cart-item-row .btn-remove-item {
+        flex: none;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: #b91c1c;
+        cursor: pointer;
+      }
+      .cart-item-row .btn-remove-item:hover {
+        background: #fef2f2;
+      }
+      .cart-item-controls {
+        display: grid;
+        grid-template-columns: minmax(112px, 1.3fr) minmax(72px, 1fr) minmax(58px, .75fr);
+        align-items: end;
+        gap: 8px;
+        margin-top: 6px;
+      }
+      .cart-item-field {
+        display: grid;
+        gap: 4px;
+        min-width: 0;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .cart-item-qty {
+        display: grid;
+        grid-template-columns: 27px minmax(0, 1fr) 27px;
+        gap: 4px;
+      }
       .btn-qty {
-        width: 26px;
-        height: 26px;
+        width: 27px;
+        height: 30px;
         border: 1px solid var(--line);
         border-radius: 6px;
         background-color: #ffffff;
@@ -944,21 +992,24 @@
       .btn-qty:hover {
         background-color: #f1f5f9;
       }
-      .cart-item-disc {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        font-size: 11px;
-        color: var(--muted);
-      }
-      .inp-item-disc {
-        width: 48px;
-        height: 24px;
+      .cart-item-row :is(.btn-edit-qty, .inp-item-price, .inp-item-disc) {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        height: 30px;
         border: 1px solid var(--line);
-        border-radius: 4px;
-        padding: 0 4px;
-        font-size: 11px;
+        border-radius: 6px;
+        padding: 0 6px;
+        background: #fff;
+        color: var(--text);
+        font: 600 12px system-ui, sans-serif;
         text-align: center;
+      }
+      .cart-item-row .btn-edit-qty { cursor: pointer; }
+      @container sell-cart (max-width: 306px) {
+        .cart-item-controls { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+        .cart-item-quantity { grid-column: 1 / -1; }
+        .cart-item-qty { width: min(100%, 150px); }
       }
 
       /* Cart Footer / Checkout Totals */
@@ -1657,6 +1708,15 @@
       }
       .pf-input, .pf-select, .pf-textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
       .pf-input, .pf-select { height: 36px; padding: 0 10px; }
+      #tab-company .profile-shell { max-width: 900px; margin: 0 auto; padding: 24px 18px 40px; }
+      #tab-company .profile-card { background: #fff; border: 1px solid #dbe5ef; border-radius: 18px; padding: 22px; margin-bottom: 16px; box-shadow: 0 6px 22px rgba(15, 57, 88, .07); }
+      #tab-company .profile-hero { display:flex; align-items:center; gap:18px; }
+      #tab-company .profile-actions { margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+      #comp-refresh-btn { min-height:36px; padding:0 14px; border:1px solid #b9d4ea; color:#075c9e; background:#f4faff; font-weight:700; white-space:nowrap; }
+      #comp-refresh-btn:hover { background:#e5f3ff; border-color:#75b5df; }
+      #comp-refresh-btn:disabled { opacity:.6; cursor:wait; }
+      #tab-company .profile-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
+      @media (max-width: 640px) { #tab-company .profile-shell { padding:14px 10px 30px; } #tab-company .profile-card { padding:16px; border-radius:14px; } #tab-company .profile-hero { align-items:flex-start; flex-wrap:wrap; } #tab-company .profile-actions { width:100%; margin-left:0; } #comp-refresh-btn { flex:1; } }
       .pf-textarea { padding: 8px 10px; min-height: 72px; }
       .pf-check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13px; }
       .select-add { display: flex; gap: 8px; align-items: stretch; }
@@ -2611,6 +2671,8 @@
     <link rel="stylesheet" href="./sale-register.css" />
   <link rel="stylesheet" href="./invoice-editor.css">
   <link rel="stylesheet" href="./item-form.css">
+    <link rel="stylesheet" href="./item-supplier-picker.css">
+    <link rel="stylesheet" href="./catalog-units.css">
   </head>
   <body>
     <div class="app-layout">
@@ -2658,12 +2720,19 @@
           <button class="tab-btn" data-tab="customers">
             <span>Customers</span>
           </button>
+          <button class="tab-btn" data-tab="payment-in">
+            <span>Payment In</span>
+          </button>
+          <button class="tab-btn" data-tab="payment-out">
+            <span>Payment Out</span>
+          </button>
           <button class="tab-btn" data-tab="suppliers">
             <span>Suppliers</span>
           </button>
           <button class="tab-btn" data-tab="sales">
             <span>Sales</span>
           </button>
+          <button class="tab-btn" data-tab="purchases"><span>Purchases</span></button>
           <button class="tab-btn" data-tab="price-list">
             <span>Prices</span>
           </button>
@@ -2672,6 +2741,9 @@
           </button>
           <button class="tab-btn" data-tab="products">
             <span>Items</span>
+          </button>
+          <button class="tab-btn" data-tab="units">
+            <span>Units</span>
           </button>
           <button class="tab-btn" data-tab="stock">
             <span>Stock In</span>
@@ -2686,7 +2758,7 @@
             <span>Accounts</span>
           </button>
           <button class="tab-btn" data-tab="company">
-            <span>Company</span>
+            <span>Profile</span>
           </button>
           <button class="tab-btn" data-tab="settings">
             <span>Settings</span>
@@ -2703,14 +2775,17 @@
               <div class="product-browser">
                 <div class="browser-header">
                   <div class="search-row">
-                    <input type="text" class="inp-search" id="product-search" placeholder="Search by name, SKU or category..." />
-                    <input type="text" class="inp-scan" id="barcode-scan-box" data-pos-scan="1" autocomplete="off" placeholder="Scan barcode / QR..." />
+                    <input type="search" class="inp-search" id="product-search" autocomplete="off" aria-label="Find or scan an item" placeholder="Search items, SKU, category, or scan barcode / QR" />
                     <button type="button" class="btn-add-customer-inline" id="btn-add-item-sale" title="Create and save new item">+ Add Item</button>
                   </div>
-                  <div class="scan-status" id="barcode-scan-status">
+                  <div class="scan-status" id="barcode-scan-status" role="status" hidden>
                     <span class="scan-dot"></span>
-                    <span id="barcode-scan-status-text">Scanner ready — USB scanner se barcode scan karein</span>
+                    <span id="barcode-scan-status-text"></span>
                   </div>
+                  <details class="sell-shortcuts">
+                    <summary>Keyboard shortcuts</summary>
+                    <span><kbd>F2</kbd> Search · <kbd>↑</kbd> <kbd>↓</kbd> Browse · <kbd>Enter</kbd> Select · <kbd>F4</kbd> New invoice · <kbd>F8</kbd> Hold · <kbd>F9</kbd> Checkout</span>
+                  </details>
                   <div class="categories-bar" id="categories-tabs-bar">
                     <!-- Crumb / category tabs dynamically loaded -->
                   </div>
@@ -2732,7 +2807,7 @@
                   <button type="button" id="new-invoice">＋ New Invoice</button>
                   <button class="btn-clear-cart" id="btn-clear-cart" style="display:none;">Clear</button>
                 </div>
-                <div id="cart-held-banner">Resuming held sale — checkout ke baad yeh held list se hat jayegi</div>
+                <div id="cart-held-banner">Resuming a held sale. It leaves the Held list after checkout.</div>
                 
                 <div class="customer-selector">
                   <div class="customer-search-row">
@@ -2761,6 +2836,7 @@
                 <div class="custom-line-section">
                   <div class="custom-line-grid">
                     <input type="text" class="inp-custom-price" id="custom-line-name" placeholder="Item name..." />
+                    <input type="text" class="inp-custom-price" id="custom-line-desc" placeholder="Description (optional)" />
                     <input type="number" class="inp-custom-price" id="custom-line-price" placeholder="Price" min="0.01" step="0.01" />
                     <input type="number" class="inp-custom-qty" id="custom-line-qty" value="1" min="1" />
                     <div class="custom-line-total" id="custom-line-total">PKR 0.00</div>
@@ -2803,7 +2879,7 @@
                       <div class="panel-icon">🍳</div>
                       <div>
                         <b>Send to kitchen</b>
-                        <small>Order picker ki tarah — ticket kitchen queue mein jayega</small>
+                        <small>Send this order to the kitchen queue.</small>
                       </div>
                     </div>
                     <div class="restaurant-fields">
@@ -2862,7 +2938,7 @@
               <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
                 <div>
                   <h2 style="margin:0;">Held Sales</h2>
-                  <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">Parked carts — Recall se cart mein wapas lao, phir checkout karo.</p>
+                  <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">Recall a parked cart to continue checkout.</p>
                 </div>
                 <button class="btn-nav-action ghost" id="btn-refresh-held" type="button">↻ Refresh</button>
               </div>
@@ -2896,10 +2972,9 @@
           <!-- ─── CUSTOMERS ─────────────────────────────────────────── -->
           <div class="view-panel" id="tab-customers">
             <div class="panel-content cust-page">
-              <div class="mod-head">
+              <div class="mod-head party-page-head">
                 <div>
                   <h2>Customers</h2>
-                  <p>Accounts, loyalty points, store credit and amounts owed</p>
                 </div>
                 <div class="mod-head-actions">
                   <button class="btn-nav-action ghost" id="cust-btn-refresh" type="button">↻ Refresh</button>
@@ -2907,47 +2982,125 @@
                   <button class="btn-nav-action" id="cust-btn-new" type="button">+ New customer</button>
                 </div>
               </div>
-              <div class="mod-kpis" id="cust-kpis"></div>
+              <details class="party-overview">
+                <summary>Account totals</summary>
+                <div class="mod-kpis" id="cust-kpis"></div>
+              </details>
               <div class="cust-layout">
                 <div class="cust-list-card">
                   <div class="cust-toolbar">
-                    <input type="search" class="inp-search" id="cust-search" placeholder="Name, phone, email, customer no.…" autocomplete="off" />
-                    <div class="chip-row" id="cust-filters">
-                      <button type="button" class="chip active" data-filter="all">All</button>
-                      <button type="button" class="chip" data-filter="owes">Owes money</button>
-                      <button type="button" class="chip" data-filter="credit">Has store credit</button>
-                      <button type="button" class="chip" data-filter="points">Has points</button>
-                    </div>
-                    <select id="cust-sort" class="mod-select">
-                      <option value="name">Sort: Name</option>
-                      <option value="spent">Sort: Total spent</option>
-                      <option value="owed">Sort: Balance due</option>
-                      <option value="points">Sort: Points</option>
-                      <option value="recent">Sort: Last visit</option>
-                    </select>
+                    <input type="search" class="inp-search" id="cust-search" placeholder="Search customers" aria-label="Search customers" autocomplete="off" />
+                    <details class="party-list-filters">
+                      <summary>Filter and sort</summary>
+                      <div class="chip-row" id="cust-filters">
+                        <button type="button" class="chip active" data-filter="all">All</button>
+                        <button type="button" class="chip" data-filter="owes">Owes money</button>
+                        <button type="button" class="chip" data-filter="credit">Has store credit</button>
+                        <button type="button" class="chip" data-filter="points">Has points</button>
+                      </div>
+                      <select id="cust-sort" class="mod-select" aria-label="Sort customers">
+                        <option value="name">Sort: Name</option>
+                        <option value="spent">Sort: Total spent</option>
+                        <option value="owed">Sort: Balance due</option>
+                        <option value="points">Sort: Points</option>
+                        <option value="recent">Sort: Last visit</option>
+                      </select>
+                    </details>
                     <span class="cust-count" id="cust-count"></span>
+                    <button type="button" id="cust-prev">Previous</button>
+                    <button type="button" id="cust-next">Next</button>
                   </div>
                   <div class="cust-table-wrap">
                     <table class="cust-table">
                       <thead>
                         <tr>
                           <th>Customer</th>
-                          <th class="num">Points</th>
-                          <th class="num">Store credit</th>
-                          <th class="num">Balance due</th>
-                          <th class="num">Total spent</th>
-                          <th class="num">Visits</th>
-                          <th>Last visit</th>
+                          <th class="num">Balance</th>
                         </tr>
                       </thead>
                       <tbody id="cust-table-body"></tbody>
                     </table>
                   </div>
                 </div>
-                <aside class="cust-detail" id="cust-detail"></aside>
+                <aside class="cust-detail" id="cust-detail"><div class="cust-empty">Select a customer to see their transactions.</div></aside>
               </div>
             </div>
           </div>
+
+          <div class="view-panel" id="tab-payment-in">
+            <div class="payment-in-page">
+              <header class="payment-in-bar">
+                <h2>Payment In</h2>
+                <div class="payment-in-tools">
+                  <button type="button" id="payment-in-refresh" class="payment-in-secondary">Refresh</button>
+                  <button type="button" id="payment-in-add" class="payment-in-primary">+ Add Payment-In</button>
+                </div>
+              </header>
+              <section id="payment-in-dialog" class="payment-in-panel" aria-labelledby="payment-in-heading" hidden>
+                <form id="payment-in-form">
+                  <header class="payment-in-bar">
+                    <h2 id="payment-in-heading">New Payment-In</h2>
+                    <button type="button" class="cust-close" id="payment-in-close" aria-label="Close payment form">✕</button>
+                  </header>
+                  <div class="payment-in-entry">
+                    <div class="payment-in-entry-fields">
+                      <label>Customer <input type="search" id="payment-in-search" placeholder="Search name or phone" autocomplete="off"></label>
+                      <div id="payment-in-customers" class="payment-in-customers" hidden></div>
+                      <p id="payment-in-party" class="payment-in-party-name" hidden></p>
+                      <p id="payment-in-balance" class="cust-hint"></p>
+                      <label>Payment method <select name="method"><option>Cash</option><option>Card</option><option>Bank Transfer</option><option>Mobile Wallet</option><option>Cheque</option></select></label>
+                      <label>Description <textarea name="note" maxlength="250" rows="4"></textarea></label>
+                    </div>
+                    <div class="payment-in-entry-fields">
+                      <dl class="payment-in-receipt-meta"><dt>Receipt reference</dt><dd>Assigned on save</dd></dl>
+                      <label>Payment date <input name="date" type="date" required></label>
+                      <label>Amount received <input name="amount" type="number" required min="0.01" step="0.01" inputmode="decimal"></label>
+                    </div>
+                  </div>
+                  <footer class="payment-in-footer">
+                    <p id="payment-in-status" role="status"></p>
+                    <button type="submit" value="new" class="payment-in-secondary">Save &amp; New</button>
+                    <button type="submit" value="save" class="payment-in-primary">Save Payment</button>
+                  </footer>
+                </form>
+              </section>
+              <section class="payment-in-filters" aria-label="Payment filters">
+                <select id="payment-in-period" aria-label="Date period">
+                  <option value="month">This month</option>
+                  <option value="previous">Last month</option>
+                  <option value="today">Today</option>
+                  <option value="all">All dates</option>
+                  <option value="custom">Custom range</option>
+                </select>
+                <label>From <input type="date" id="payment-in-from"></label>
+                <label>To <input type="date" id="payment-in-to"></label>
+                <select id="payment-in-method" aria-label="Filter by payment method">
+                  <option value="">All payment methods</option>
+                </select>
+              </section>
+              <section class="payment-in-summary" aria-label="Period totals">
+                <div class="payment-in-total">
+                  <span>Total received</span>
+                  <strong id="payment-in-total">—</strong>
+                  <small id="payment-in-count"></small>
+                </div>
+              </section>
+              <section class="payment-in-register">
+                <header class="payment-in-register-head">
+                  <h3>Transactions</h3>
+                  <div class="payment-in-tools">
+                    <input type="search" id="payment-in-register-search" placeholder="Search transactions" aria-label="Search transactions">
+                    <button type="button" id="payment-in-export" class="payment-in-secondary">Export CSV</button>
+                    <button type="button" id="payment-in-print" class="payment-in-secondary">Print</button>
+                  </div>
+                </header>
+                <p id="payment-in-register-status" role="status" hidden></p>
+                <div id="payment-in-history" class="payment-in-history"></div>
+              </section>
+            </div>
+          </div>
+
+          <div class="view-panel" id="tab-payment-out"></div>
 
           <!-- ─── SUPPLIERS ─────────────────────────────────────────── -->
           <div class="view-panel" id="tab-suppliers">
@@ -3053,6 +3206,7 @@
               <div class="sr-bar">
                 <label><span data-icon="search"></span><input id="sales-search" placeholder="Search Transactions" type="search"></label>
                 <button class="sr-pill blue" data-go="customers" title="Customers" aria-label="Customers">＋</button>
+                <button type="button" id="sales-bin" class="sr-pill">Bin</button>
                 <button id="btn-sales-refresh" title="Refresh sales" data-icon="refresh"></button>
               </div>
               <div class="sr-heading">
@@ -3102,6 +3256,23 @@
             </div>
           </div>
 
+          <div class="view-panel" id="tab-purchases">
+            <div class="panel-content">
+              <div class="mod-head">
+                <h2>Purchase invoices</h2>
+                <div class="mod-head-actions">
+                  <button type="button" id="purchase-refresh" class="btn-nav-action ghost">Refresh</button>
+                  <button type="button" id="purchase-new" class="btn-nav-action">+ New Purchase Invoice</button>
+                </div>
+              </div>
+              <div class="sales-register-panel">
+                <div class="sales-toolbar">
+                  <input type="search" id="purchase-search" aria-label="Search purchase invoices" placeholder="Search supplier or invoice number">
+                </div>
+                <div id="purchase-register" class="sales-table-wrap" aria-live="polite"></div>
+              </div>
+            </div>
+          </div>
           <!-- ─── PRICE LIST ──────────────────────────────────── -->
           <div class="view-panel" id="tab-price-list">
             <div class="panel-content price-list-page">
@@ -3114,6 +3285,7 @@
                   <button class="btn-nav-action ghost" id="btn-price-list-print" type="button">🖨 Print</button>
                   <button class="btn-nav-action ghost" id="btn-price-list-excel" type="button">Excel</button>
                   <button class="btn-nav-action ghost" id="btn-price-list-whatsapp" type="button" data-whatsapp-action style="display:none;background:#128C7E;color:#fff;border-color:#128C7E;">WhatsApp</button>
+                  <button class="btn-nav-action" id="btn-price-list-add" type="button" disabled>+ Add items</button>
                 </div>
               </div>
               <div class="data-panel sales-register-panel">
@@ -3123,7 +3295,7 @@
                     <option value="all">All categories</option>
                   </select>
                   <label class="sales-select-all"><input type="checkbox" id="price-list-select-all" /> Select all</label>
-                  <button class="btn-nav-action ghost" id="btn-price-list-clear" type="button">Clear</button>
+                  <button class="btn-nav-action ghost" id="btn-price-list-clear" type="button">Clear selection</button>
                   <span class="settings-muted" style="font-size:12px;">Selected: <b id="price-list-selected">0</b></span>
                 </div>
                 <div id="price-list-table" class="sales-table-wrap"></div>
@@ -3131,6 +3303,22 @@
               </div>
             </div>
           </div>
+          <dialog id="price-list-picker" class="price-list-picker" aria-labelledby="price-picker-heading">
+            <header>
+              <h3 id="price-picker-heading">Add items to price list</h3>
+              <form method="dialog"><button type="submit" class="cust-close" aria-label="Close item picker">✕</button></form>
+            </header>
+            <input type="search" class="inp-search" placeholder="Search name, SKU or barcode" aria-label="Search catalog items" autocomplete="off">
+            <div class="price-picker-results"></div>
+            <footer class="sales-pagination">
+              <span class="price-picker-count" role="status"></span>
+              <div class="sales-pager-btns">
+                <button type="button" data-picker-page="prev">Previous</button>
+                <span class="price-picker-page"></span>
+                <button type="button" data-picker-page="next">Next</button>
+              </div>
+            </footer>
+          </dialog>
 
           <!-- ─── CATEGORIES ───────────────────────────────────── -->
           <div class="view-panel" id="tab-categories">
@@ -3159,10 +3347,25 @@
                 </div>
                 <div class="cat-toolbar" style="display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 14px;">
                   <div style="display:flex;gap:8px;align-items:center;flex:1;">
-                    <input id="prod-search" type="text" placeholder="Search name, SKU, barcode..." style="height: 36px; border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; min-width: 200px; flex:1; background: #fff;" />
+                    <select id="prod-category-filter" class="catalog-category-filter" aria-label="Item category">
+                      <option value="">All categories</option>
+                    </select>
+                    <select id="prod-status-filter" class="mod-select" aria-label="Item status">
+                      <option value="all">All statuses</option>
+                      <option value="active">Active</option>
+                      <option value="inactive">Inactive</option>
+                    </select>
+                    <input id="prod-search" type="text" placeholder="Search name, barcode..." style="height: 36px; border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; min-width: 200px; flex:1; background: #fff;" />
                     <input id="prod-barcode-scan" type="text" data-pos-scan="1" autocomplete="off" placeholder="🔍 Scan barcode..." style="height: 36px; border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; width: 180px; background: #fff; font-size:13px;" />
                   </div>
+                  <button type="button" id="items-bin" class="btn-add-custom">Bin</button>
                   <button class="btn-add-custom" id="prod-add" type="button" style="height: 36px; border: 0; background: var(--brand); color: #fff; border-radius: 8px; padding: 0 14px; font-weight: 700; display: flex; align-items: center; gap: 6px;">+ Add Item</button>
+                </div>
+                <div id="prod-bulk-bar" style="display:none;gap:10px;align-items:center;margin-bottom:10px;padding:8px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;">
+                  <b id="prod-bulk-count" style="color:#1d4ed8;">0 selected</b>
+                  <button type="button" class="btn-add-custom" id="prod-bulk-activate" style="height:32px;">Activate</button>
+                  <button type="button" class="btn-add-custom" id="prod-bulk-deactivate" style="height:32px;background:#b91c1c;">Deactivate</button>
+                  <button type="button" class="btn-nav-action ghost" id="prod-bulk-clear">Clear</button>
                 </div>
                 <div id="prod-table"></div>
                 <div id="prod-pagination" class="sales-pagination"></div>
@@ -3170,11 +3373,23 @@
             </div>
           </div>
 
+          <div class="view-panel" id="tab-units">
+            <div class="panel-content">
+              <div class="panel-header"><h2>Units</h2></div>
+              <div class="catalog-units-tools">
+                <input type="search" data-unit-search placeholder="Search units" aria-label="Search units">
+                <button type="button" data-unit-refresh>Refresh</button>
+              </div>
+              <p data-unit-status role="status"></p>
+              <ul class="catalog-units-list" data-unit-list></ul>
+            </div>
+          </div>
+
           <!-- ─── T6: SETTINGS VIEW ──────────────────────────────── -->
           <!-- ─── COMPANY PROFILE VIEW ──────────────────────────────── -->
           <div class="view-panel" id="tab-company">
-            <div style="max-width:760px;margin:20px auto;padding:0 16px 32px;">
-              <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:20px;margin-bottom:14px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+            <div class="profile-shell">
+              <div class="profile-card profile-hero">
                 <div style="position:relative;width:72px;height:72px;flex-shrink:0;">
                   <img id="comp-logo-img" alt="Company Logo" style="width:72px;height:72px;border-radius:14px;object-fit:cover;border:1px solid #e2e8f0;display:none;" />
                   <div id="comp-logo-fallback" style="width:72px;height:72px;border-radius:14px;background:#e0f2fe;color:#014582;font-size:26px;font-weight:800;display:flex;align-items:center;justify-content:center;">C</div>
@@ -3183,17 +3398,18 @@
                   <h2 id="comp-head-name" style="margin:0 0 4px;font-size:20px;color:#0f172a;">Company</h2>
                   <p id="comp-head-email" style="margin:0;color:#64748b;font-size:13px;">—</p>
                 </div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <div class="profile-actions">
                   <input type="file" id="comp-logo-file" accept="image/png,image/jpeg,image/webp" class="hidden" />
                   <button type="button" id="comp-logo-pick" class="btn-add-customer-inline" style="display:none;">Upload Logo</button>
                   <button type="button" id="comp-logo-clear" class="btn-nav-action ghost" style="display:none;color:#dc2626;">Remove</button>
+                  <button type="button" id="comp-refresh-btn" class="btn-nav-action ghost" title="Refresh profile from cloud">↻ Refresh</button>
                   <button type="button" id="comp-edit-btn" class="btn-add-customer-inline">Edit</button>
                   <button type="button" id="comp-cancel-btn" class="btn-nav-action ghost" style="display:none;">Cancel</button>
                 </div>
               </div>
 
-              <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:20px;margin-bottom:14px;">
-                <h3 style="margin:0 0 14px;font-size:15px;color:#0f172a;">Company Details</h3>
+              <div class="profile-card">
+                <div class="profile-heading"><h3 style="margin:0;font-size:16px;color:#0f172a;">Profile &amp; Company Details</h3><span style="font-size:12px;color:#64748b;">Saved locally</span></div>
                 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
                   <div><label class="pf-label">Company Name *</label><input id="comp-name" class="pf-input" disabled /></div>
                   <div><label class="pf-label">Email</label><input id="comp-email" type="email" class="pf-input" disabled /></div>
@@ -3209,7 +3425,7 @@
                 </div>
               </div>
 
-              <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:20px;">
+              <div class="profile-card">
                 <h3 style="margin:0 0 10px;font-size:15px;color:#0f172a;">Workspace & Plan</h3>
                 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;font-size:13px;">
                   <div><span style="color:#64748b;">POS Mode:</span> <b id="comp-pos-mode">—</b></div>
@@ -3273,28 +3489,28 @@
                         <h3>1. Customer receipt print</h3>
                         <span class="settings-tag local">This PC</span>
                       </div>
-                      <p class="settings-muted">Full bill / invoice after checkout. Ye token nahi hai.</p>
+                      <p class="settings-muted">Print the customer bill after checkout.</p>
                       <div class="receipt-feature">
                         <label class="receipt-toggle" style="border:0;padding:0;">
                           <span style="font-weight:700;">Auto-print on sale</span>
                           <input type="checkbox" id="settings-enable-thermal" />
                         </label>
-                        <p id="settings-auto-print-help">Checkout ke baad selected print type auto print hogi.</p>
+                        <p id="settings-auto-print-help">Automatically print the selected document after checkout.</p>
                       </div>
-                      <p class="settings-muted" style="margin:14px 0 0;">Sale ke baad kya print hoga — receipt ya A4/A5 report.</p>
+                      <p class="settings-muted" style="margin:14px 0 0;">Choose a receipt or an A4/A5 invoice.</p>
                       <div class="sale-print-mode-grid" id="sale-print-mode-options">
                         <label class="sale-print-mode-card active">
                           <input type="radio" name="sale-print-mode" value="receipt" checked />
                           <span>
                             <b>Receipt</b>
-                            <small>Thermal bill, jaise abhi print hota hai (58/80mm).</small>
+                            <small>Thermal receipt on 58 mm or 80 mm paper.</small>
                           </span>
                         </label>
                         <label class="sale-print-mode-card">
                           <input type="radio" name="sale-print-mode" value="report" />
                           <span>
                             <b>Report</b>
-                            <small>A4 or A5 invoice, Settings → Reports wala format.</small>
+                            <small>A4 or A5 invoice using the layout in Settings → Reports.</small>
                           </span>
                         </label>
                       </div>
@@ -3316,8 +3532,7 @@
                         <span class="settings-tag cloud">From web admin</span>
                       </div>
                       <p class="settings-muted">
-                        Logo, store name, header/footer <b>Web app → POS admin → Receipt</b> se aate hain.
-                        Yahan sync karein; local option alag save hoti hai.
+                        Sync the logo, store name, header and footer from <b>Web app → POS admin → Receipt</b>. Save terminal preferences separately below.
                       </p>
                       <div class="settings-actions" style="margin-top:0;margin-bottom:12px;">
                         <button class="btn-add-custom" id="btn-sync-receipt-settings" type="button">↻ Sync receipt from web</button>
@@ -3328,7 +3543,7 @@
                           <span style="font-weight:700;">Ask cashier for cash received</span>
                           <input type="checkbox" id="rset-ask-cash" />
                         </label>
-                        <p>Local only — cashier cash amount type karega, change calculate hoga.</p>
+                        <p>Enter the cash received to calculate change on this terminal.</p>
                       </div>
                       <div class="settings-actions">
                         <button class="btn-add-custom" id="btn-save-receipt-settings" type="button">Save local option</button>
@@ -3344,9 +3559,7 @@
                         <span class="settings-tag restaurant">Restaurant</span>
                       </div>
                       <p class="settings-muted">
-                        Queue number slips (receipt se alag).
-                        <b>Enable</b> → print options → <b>Save token settings</b>.
-                        OFF = sirf receipt; koi error nahi.
+                        Print separate queue slips. Enable token flow, choose print options, and save the token settings. Turning it off prints only the receipt.
                       </p>
                       <div class="receipt-feature" style="margin-bottom:10px;">
                         <label class="receipt-toggle" style="border:0;padding:0;">
@@ -3402,7 +3615,7 @@
 
                         <h4 style="margin:18px 0 6px;font-size:14px;">Token design / theme</h4>
                         <p class="settings-muted" style="margin-bottom:10px;">
-                          Same printer as sales receipt. Logo/address receipt template se aate hain.
+                          Uses the receipt printer and the logo and address from the receipt template.
                         </p>
                         <div class="invoice-serial-grid">
                           <label>
@@ -3547,7 +3760,7 @@
                   <section class="settings-section" id="settings-section-stock" data-settings-section="stock">
                     <div class="settings-section-head">
                       <h3>Stock</h3>
-                      <p>Sell page par stock zero ya negative ho to bhi invoice banana hai ya nahi.</p>
+                      <p>Control sales when stock is unavailable.</p>
                     </div>
                     <div class="settings-card" id="stock-settings-card">
                       <div class="settings-card-head">
@@ -3555,15 +3768,14 @@
                         <span class="settings-tag local">This PC</span>
                       </div>
                       <p class="settings-muted">
-                        Allow on ho to Sell page kisi item ki invoice stock 0 ya negative hone ke bawajood bana degi.
-                        Off ho to out-of-stock item cart mein add nahi hoga.
+                        Allow checkout when an item has insufficient stock. Turn this off to block adding out-of-stock items.
                       </p>
                       <div class="receipt-feature">
                         <label class="receipt-toggle" style="border:0;padding:0;">
                           <span style="font-weight:700;">Allow negative stock</span>
                           <input type="checkbox" id="settings-allow-negative-stock" />
                         </label>
-                        <p>On: stock kam / negative hone par bhi sell aur invoice ho sakti hai. Stock aur minus ho jayega.</p>
+                        <p>Sales of unavailable items can reduce stock below zero.</p>
                       </div>
                       <div class="settings-actions">
                         <button class="btn-add-custom" id="btn-save-stock-settings" type="button">Save stock settings</button>
@@ -3667,7 +3879,7 @@
                   <section class="settings-section" id="settings-section-backup" data-settings-section="backup">
                     <div class="settings-section-head">
                       <h3>Backup</h3>
-                      <p>Complete POS backup is PC-only — cloud/Railway server change nahi hota.</p>
+                      <p>Back up or restore POS data on this computer.</p>
                     </div>
 
                     <div class="settings-card" id="local-backup-card">
@@ -3676,22 +3888,20 @@
                         <span class="settings-tag local">Download / Restore</span>
                       </div>
                       <p class="settings-muted">
-                        Complete company backup <b>.zip</b> — download karke USB/folder pe rakh sakte ho,
-                        baad mein wahi file se restore.
+                        Download the complete company backup as a <b>.zip</b> file. Keep it in a folder or on a USB drive for later restore.
                       </p>
                       <div class="backup-guide" style="margin-bottom:12px;">
-                        <b>Is backup mein sab connected data hai:</b>
+                        <b>This backup includes:</b>
                         <ul style="margin:8px 0 0;padding-left:18px;">
                           <li>Products · stock · categories · subcategories</li>
                           <li>Customers · suppliers (directory) · customer ledger / loyalty balances</li>
                           <li>Sales · returns · held sales · shifts</li>
                           <li>Accounts ledger · day closing</li>
                           <li>Receipt template options · invoice serial · restaurant token settings</li>
-                          <li>Reports isi data se restore ke baad dubara ban jate hain</li>
+                          <li>Reports are rebuilt from the restored data.</li>
                         </ul>
                         <div style="margin-top:8px;font-size:12px;opacity:0.9;">
-                          Local file aur Google Drive dono <b>same complete zip</b> use karte hain.
-                          Cloud/Railway server change nahi hota.
+                          Local and Google Drive backups use the same complete ZIP file.
                         </div>
                       </div>
                       <div class="settings-actions">
@@ -3709,8 +3919,7 @@
                         <span class="settings-tag cloud">Optional</span>
                       </div>
                       <p class="settings-muted" style="margin-bottom:10px;">
-                        Same POS data ko Google Drive pe bhi rakh sakte ho (optional).
-                        <b style="color:#0b7a3e;">Cloud / Railway server change nahi hota.</b>
+                        Optionally store a copy of the POS backup in Google Drive.
                       </p>
                       <div id="backup-guide" class="backup-guide"></div>
 
@@ -4362,6 +4571,10 @@
             <span style="font-weight:800;color:var(--brand);" id="checkout-modal-total">PKR 0.00</span>
           </div>
 
+          <details class="checkout-item-prices">
+            <summary>Edit item prices</summary>
+            <div id="checkout-price-lines"></div>
+          </details>
           <details id="invoice-extra" style="margin:10px 0;border:1px solid #dbe3ec;border-radius:10px;padding:12px">
             <summary style="cursor:pointer;font-weight:600">Delivery, charges and invoice note</summary>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;font-size:12px">
@@ -4769,11 +4982,9 @@
               <div><label class="pf-label">Brand</label><input class="pf-input" id="pf-brand" placeholder="Brand name" /></div>
               <div><label class="pf-label">Model Number</label><input class="pf-input" id="pf-modelNumber" placeholder="Model #" /></div>
               <div>
-                <label class="pf-label">Supplier</label>
-                <div style="display:flex;gap:6px;margin-bottom:6px"><input type="search" id="pf-supplierSearch" class="pf-input" placeholder="Search supplier or phone"><select id="pf-supplierSort" class="pf-select" style="width:100px"><option>A–Z</option><option>Z–A</option></select></div>
-                <select class="pf-select" id="pf-supplier">
-                  <option value="">Select supplier...</option>
-                </select>
+                <label class="pf-label" for="pf-supplier-pick">Supplier</label>
+                <input type="hidden" id="pf-supplier">
+                <button class="pf-select" id="pf-supplier-pick" type="button">Select supplier…</button>
               </div>
               <div><label class="pf-label">Supplier SKU</label><input class="pf-input" id="pf-supplierSku" placeholder="Supplier SKU" /></div>
               <div><label class="pf-label">Lead Time (days)</label><input class="pf-input" id="pf-leadTime" type="number" min="0" step="1" /></div>
@@ -4939,10 +5150,17 @@
     <script src="./product-codes.js"></script>
     <script src="./optical-profile.js"></script>
     <script src="./item-pricing.js"></script>
+    <script src="./pos-bin.js"></script>
+    <script src="./item-supplier-picker.js"></script>
+    <script src="./catalog-units.js"></script>
+    <script src="./pos-page-permissions.js"></script>
     <script src="./sell.js"></script>
     <script src="./invoice-editor.js"></script>
     <script src="./party-search.js"></script>
+    <script src="./party-ledger.js"></script>
     <script src="./pos-customers.js"></script>
+    <script src="./pos-payment-in.js"></script>
+    <script src="./pos-purchases.js"></script>
     <script src="./pos-suppliers.js"></script>
     <script src="./pos-accounts.js"></script>
     <script src="./pos-reports.js"></script>

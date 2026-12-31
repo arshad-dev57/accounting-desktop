@@ -88,6 +88,8 @@ const custState = {
   selectedId: null,
   account: null,
   detailTab: 'activity',
+  accountRequest: 0,
+  page: 1, pages: 1, total: 0, listRequest: 0,
 };
 
 const LEDGER_LABELS = {
@@ -137,16 +139,23 @@ function setOpticalDetailPage(open) {
 
 async function loadCustomersTab() {
   const list = document.getElementById('cust-table-body');
-  if (list && !custState.rows.length) list.innerHTML = '<tr><td colspan="7" class="cust-empty">Loading customers…</td></tr>';
-  const res = await api.customers.listAccounts({});
+  if (list && !custState.rows.length) list.innerHTML = '<tr><td colspan="2" class="cust-empty">Loading customers…</td></tr>';
+  const request = ++custState.listRequest;
+  const {page,query,filter,sort} = custState;
+  const res = await api.customers.listAccounts({page,query,filter,sort});
+  if (request !== custState.listRequest) return;
   if (!res?.success) {
-    if (list) list.innerHTML = `<tr><td colspan="7" class="cust-empty">${custEsc(res?.message || 'Could not load customers')}</td></tr>`;
+    if (list) list.innerHTML = `<tr><td colspan="2" class="cust-empty">${custEsc(res?.message || 'Could not load customers')}</td></tr>`;
     return;
   }
   custState.rows = res.data || [];
+  custState.pages = Math.max(1,res.pagination.pages);
+  custState.total = res.pagination.total;
+  custState.local = !!res.local;
+  if (custState.page>custState.pages) { custState.page=custState.pages; return loadCustomersTab(); }
   renderCustomerKpis();
   renderCustomerTable();
-  if (custState.selectedId) openCustomerAccount(custState.selectedId, { keepTab: true });
+  if (custState.selectedId) await openCustomerAccount(custState.selectedId, { keepTab: true });
 }
 
 function renderCustomerKpis() {
@@ -160,10 +169,10 @@ function renderCustomerKpis() {
   const owing = rows.filter((r) => money(r.balances?.accountBalance) > 0.009).length;
   const loyalty = window.PosLoyalty.get();
   el.innerHTML = `
-    <div class="kpi"><span>Customers</span><b>${rows.length}</b></div>
-    <div class="kpi"><span>Points outstanding</span><b>${Math.round(points).toLocaleString()}</b><small>${loyalty.enabled ? `liability ${pkr(window.PosLoyalty.pointsValue(points))}` : 'program off'}</small></div>
-    <div class="kpi"><span>Store credit outstanding</span><b>${pkr(credit)}</b><small>owed to customers</small></div>
-    <div class="kpi"><span>Receivables (on account)</span><b>${pkr(owed)}</b><small>${owing} customer(s) owe</small></div>`;
+    <div class="kpi"><span>Matching customers</span><b>${custState.total}</b></div>
+    <div class="kpi"><span>Points on this page</span><b>${Math.round(points).toLocaleString()}</b><small>${loyalty.enabled ? `liability ${pkr(window.PosLoyalty.pointsValue(points))}` : 'program off'}</small></div>
+    <div class="kpi"><span>Store credit on this page</span><b>${pkr(credit)}</b></div>
+    <div class="kpi"><span>Receivables on this page</span><b>${pkr(owed)}</b><small>${owing} customer(s) owe</small></div>`;
 }
 
 function filteredCustomers() {
@@ -196,10 +205,12 @@ function renderCustomerTable() {
   const body = document.getElementById('cust-table-body');
   const count = document.getElementById('cust-count');
   if (!body) return;
-  const rows = filteredCustomers();
-  if (count) count.textContent = `${rows.length} of ${custState.rows.length}`;
+  const rows = custState.rows;
+  if (count) count.textContent = `Page ${custState.page} of ${custState.pages} · ${custState.total} customers${custState.local?' · Device data':''}`;
+  document.getElementById('cust-prev').disabled = custState.page<=1;
+  document.getElementById('cust-next').disabled = custState.page>=custState.pages;
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="7" class="cust-empty">${custState.rows.length ? 'No customers match this filter.' : 'No customers yet. Click “New customer” to add one.'}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="2" class="cust-empty">${custState.rows.length ? 'No customers match this filter.' : 'No customers yet. Click “New customer” to add one.'}</td></tr>`;
     return;
   }
   body.innerHTML = rows.map((r) => {
@@ -210,20 +221,16 @@ function renderCustomerTable() {
         <td>
           <div class="cust-name-cell">
             <span class="cust-avatar">${custEsc(custInitials(r.name))}</span>
-            <div><b>${custEsc(r.name)}</b><small>${custEsc(r.phone || r.email || r.customerNumber || '')}</small>${opticalCustomersMode() && window.OpticalProfile && window.OpticalProfile.summary(r.opticalProfile) ? `<small>${custEsc(window.OpticalProfile.summary(r.opticalProfile))}</small>` : ''}</div>
+            <div><button type="button" class="party-text-button">${custEsc(r.name)}</button><small>${custEsc(r.phone || r.email || r.customerNumber || '')}</small>${opticalCustomersMode() && window.OpticalProfile && window.OpticalProfile.summary(r.opticalProfile) ? `<small>${custEsc(window.OpticalProfile.summary(r.opticalProfile))}</small>` : ''}</div>
           </div>
         </td>
-        <td class="num">${money(b.points) ? Math.round(money(b.points)).toLocaleString() : '—'}</td>
-        <td class="num">${money(b.storeCredit) ? pkr(b.storeCredit) : '—'}</td>
-        <td class="num ${owed > 0.009 ? 'neg' : ''}">${owed ? pkr(owed) : '—'}</td>
-        <td class="num">${pkr(r.stats?.totalSpent)}</td>
-        <td class="num">${r.stats?.visits || 0}</td>
-        <td>${custDate(r.stats?.lastVisit)}</td>
+        <td class="num party-list-balance ${owed > 0.009 ? 'pos' : owed < -0.009 ? 'neg' : ''}">${pkr(owed)}</td>
       </tr>`;
   }).join('');
 }
 
 async function openCustomerAccount(id, opts = {}) {
+  const request = ++custState.accountRequest;
   custState.selectedId = id;
   if (!opts.keepTab) custState.detailTab = 'activity';
   document.querySelectorAll('#cust-table-body tr').forEach((tr) => tr.classList.toggle('selected', tr.dataset.id === id));
@@ -231,22 +238,38 @@ async function openCustomerAccount(id, opts = {}) {
   if (!panel) return;
   panel.classList.add('open');
   setOpticalDetailPage(true);
-  if (!opts.keepTab) panel.innerHTML = '<div class="cust-empty">Loading customer details…</div>';
+  if (!opts.keepTab) {
+    custState.account = null;
+    panel.innerHTML = '<div class="cust-empty">Loading customer details…</div>';
+  }
   const res = await api.customers.getAccount(id);
-  if (custState.selectedId !== id) return;
+  if (custState.selectedId !== id || custState.accountRequest !== request) return;
   if (!res?.success) {
+    const customer=custState.rows.find(row=>row.id===id);
+    if(customer && panel.isConnected){
+      panel.innerHTML='<div class="party-transactions"></div>';
+      window.mountCustomerTransactions(panel.firstElementChild,customer,loadCustomersTab);
+      return;
+    }
     panel.innerHTML = `<div class="cust-empty">${custEsc(res?.message || 'Could not load account')}</div>`;
     return;
   }
   custState.account = res.data;
+  const live=custState.rows.find(r=>r.id===id);
+  if (live && !custState.local) custState.account.balances.accountBalance=live.balances.accountBalance;
   renderCustomerDetail();
 }
 
-function renderCustomerDetail() {
+function renderCustomerDetail({ keepTransactions = false } = {}) {
   const panel = document.getElementById('cust-detail');
   const acc = custState.account;
   if (!panel || !acc) return;
   const c = acc.customer;
+  const previousTransactions = keepTransactions ? panel.querySelector('.party-transactions') : null;
+  const detailsOpen = panel.querySelector('.party-account-details')?.open;
+  const refresh = () => {
+    if (custState.selectedId === c.id) return loadCustomersTab();
+  };
   const b = acc.balances;
   const s = acc.stats;
   const loyalty = window.PosLoyalty.get();
@@ -269,9 +292,9 @@ function renderCustomerDetail() {
     </tr>`;
   }).join('');
 
-  const salesRows = acc.sales.map((sale) => `<tr>
+  const salesRows = acc.sales.map((sale) => `<tr data-customer-sale="${custEsc(sale.id)}">
       <td>${custDate(sale.createdAt, true)}</td>
-      <td><b>${custEsc(sale.invoiceNumber)}</b><small>${custEsc(sale.payments.map((p) => p.paymentMethod).join(', '))}</small></td>
+      <td><button type="button" class="party-text-button" title="Edit invoice">${custEsc(sale.invoiceNumber)}</button><small>${custEsc(sale.payments.map((p) => p.paymentMethod).join(', '))}</small></td>
       <td class="num">${sale.itemsCount}</td>
       <td class="num">${pkr(sale.grandTotal)}</td>
       <td class="num">${sale.loyaltyEarned ? `+${sale.loyaltyEarned}` : '—'}</td>
@@ -311,8 +334,9 @@ function renderCustomerDetail() {
       <button type="button" class="btn-nav-action ghost" id="cust-btn-adjust">Adjust balance</button>
       <button type="button" class="btn-nav-action ghost" id="cust-btn-credit">Issue store credit</button>
       <button type="button" class="btn-nav-action ghost" id="cust-btn-points">Adjust points</button>
-      <button type="button" class="btn-nav-action ghost" id="cust-btn-statement">Print statement</button>
+      <button type="button" class="btn-nav-action ghost" id="cust-btn-statement">View ledger</button>
     </div>
+    <p class="cust-hint">This terminal's activity only. The customer ledger includes imported and cloud transactions.</p>
     <div class="cust-stats">
       <div><span>Visits</span><b>${s.visits}</b></div>
       <div><span>Total spent</span><b>${pkr(s.totalSpent)}</b></div>
@@ -353,10 +377,11 @@ function renderCustomerDetail() {
           <div><span>Last exam</span><b>${custEsc(optical.lastEyeExamDate || '—')}</b></div>
           <div><span>PD</span><b>${custEsc(optical.pd || '—')}</b></div>
           <div><span>Doctor</span><b>${custEsc(optical.doctorName || '—')}</b></div>
-          <div><span>Receivable</span><b>${pkr(c.receivableAmount ?? c.openingReceivable ?? 0)}</b></div>
+          <div><span>Receivable</span><b>${pkr(Math.max(0, owed))}</b></div>
         </div>
       </section>
       ${window.OpticalProfile ? window.OpticalProfile.detailHtml(c.opticalProfile) : ''}
+      <section class="party-transactions" aria-label="Customer transactions"></section>
       <section class="opt-section opt-account-section">
         <div class="opt-section-head"><h4>Account</h4><p>Loyalty, credit and purchase history</p></div>
         ${accountBlock}
@@ -371,20 +396,29 @@ function renderCustomerDetail() {
       <button type="button" class="btn-nav-action ghost sm" id="cust-btn-edit">Edit</button>
       <button type="button" class="cust-close" id="cust-btn-close" title="Close">✕</button>
     </div>
-    ${accountBlock}`;
+    <section class="party-transactions" aria-label="Customer transactions"></section>
+    <details class="party-account-details"${detailsOpen?' open':''}>
+      <summary>Account details and payments</summary>
+      ${accountBlock}
+    </details>`;
 
+  const transactions = panel.querySelector('.party-transactions');
+  if (previousTransactions) transactions.replaceWith(previousTransactions);
+  else window.mountCustomerTransactions(transactions,c,refresh);
   panel.querySelectorAll('[data-ctab]').forEach((btn) => btn.addEventListener('click', () => {
     custState.detailTab = btn.dataset.ctab;
-    renderCustomerDetail();
+    renderCustomerDetail({ keepTransactions: true });
   }));
-  document.getElementById('cust-btn-close')?.addEventListener('click', closeCustomerDetail);
+  panel.querySelectorAll('[data-customer-sale]').forEach((row) => row.addEventListener('click', () => {
+    void editPostedSale(row.dataset.customerSale,false,{onSaved:refresh});
+  }));
   document.getElementById('cust-btn-edit')?.addEventListener('click', () => openCustomerForm(c));
   document.getElementById('cust-btn-sell')?.addEventListener('click', () => startSaleForCustomer(c));
-  document.getElementById('cust-btn-payment')?.addEventListener('click', () => openLedgerForm('PAYMENT'));
+  document.getElementById('cust-btn-payment')?.addEventListener('click', () => window.openPaymentIn(c.id));
   document.getElementById('cust-btn-adjust')?.addEventListener('click', () => openLedgerForm('ADJUST'));
   document.getElementById('cust-btn-credit')?.addEventListener('click', () => openLedgerForm('CREDIT'));
   document.getElementById('cust-btn-points')?.addEventListener('click', () => openLedgerForm('POINTS'));
-  document.getElementById('cust-btn-statement')?.addEventListener('click', printCustomerStatement);
+  document.getElementById('cust-btn-statement')?.addEventListener('click', () => window.openPartyLedger('customer', c.id, refresh,c));
 }
 
 function closeCustomerDetail() {
@@ -394,7 +428,7 @@ function closeCustomerDetail() {
   const panel = document.getElementById('cust-detail');
   if (panel) {
     panel.classList.remove('open');
-    panel.innerHTML = '';
+    panel.innerHTML = '<div class="cust-empty">Select a customer to see their transactions.</div>';
   }
   document.querySelectorAll('#cust-table-body tr.selected').forEach((tr) => tr.classList.remove('selected'));
 }
@@ -538,18 +572,7 @@ function openLedgerForm(kind) {
   const b = acc.balances;
   let title;
   let body;
-  if (kind === 'PAYMENT') {
-    title = 'Receive payment';
-    body = `
-      <p class="cust-hint">${custEsc(c.name)} owes <b>${pkr(b.accountBalance)}</b>.</p>
-      <div class="cust-form-grid">
-        <label>Amount received<input id="lf-amount" type="number" min="0" step="0.01" value="${money(b.accountBalance).toFixed(2)}" /></label>
-        <label>Method
-          <select id="lf-method"><option>Cash</option><option>Card</option><option>Bank Transfer</option><option>Mobile Wallet</option><option>Cheque</option></select>
-        </label>
-        <label class="span2">Note<input id="lf-note" placeholder="Optional" /></label>
-      </div>`;
-  } else if (kind === 'ADJUST') {
+  if (kind === 'ADJUST') {
     title = 'Adjust balance due';
     body = `
       <p class="cust-hint">${custEsc(c.name)} currently owes <b>${pkr(b.accountBalance)}</b>. Enter the new balance due.</p>
@@ -583,14 +606,12 @@ function openLedgerForm(kind) {
   custModal({
     title,
     body,
-    confirmLabel: kind === 'PAYMENT' ? 'Record payment' : kind === 'ADJUST' ? 'Save balance' : 'Save',
+    confirmLabel: kind === 'ADJUST' ? 'Save balance' : 'Save',
     onConfirm: async (root) => {
       const q = (sel) => root.querySelector(sel);
       const note = q('#lf-note')?.value.trim() || '';
       let entry;
-      if (kind === 'PAYMENT') {
-        entry = { action: 'PAYMENT', amount: Number(q('#lf-amount').value), method: q('#lf-method').value, note };
-      } else if (kind === 'ADJUST') {
+      if (kind === 'ADJUST') {
         const amount = Number(q('#lf-amount').value);
         if (!Number.isFinite(amount) || amount < 0) return 'Enter a valid balance due.';
         if (!note) return 'A reason is required for adjustments.';
@@ -607,7 +628,6 @@ function openLedgerForm(kind) {
       const res = await api.customers.postEntry({ ...entry, customerId: c.id });
       if (!res?.success) return res?.message || 'Could not save';
       showToast('Saved to customer account', 'success');
-      if (kind === 'PAYMENT') printPaymentReceipt(c, entry, res.data);
       await loadCustomersTab();
       return '';
     },
@@ -669,8 +689,8 @@ function custCompanyName() {
   }
 }
 
-function printHtmlDocument(title, inner) {
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${custEsc(title)}</title>
+function customerDocumentHtml(title, inner) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${custEsc(title)}</title>
     <style>
       body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:24px;font-size:12px;}
       h1{font-size:18px;margin:0 0 2px;} h2{font-size:14px;margin:18px 0 6px;}
@@ -680,83 +700,33 @@ function printHtmlDocument(title, inner) {
       .box{flex:1;border:1px solid #e2e8f0;border-radius:6px;padding:8px;} .box b{display:block;font-size:15px;margin-top:2px;}
       @page{margin:14mm;}
     </style></head><body>${inner}</body></html>`;
-  const frame = document.createElement('iframe');
-  frame.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0;';
-  document.body.appendChild(frame);
-  frame.contentDocument.open();
-  frame.contentDocument.write(html);
-  frame.contentDocument.close();
-  setTimeout(() => {
-    frame.contentWindow.focus();
-    frame.contentWindow.print();
-    setTimeout(() => frame.remove(), 4000);
-  }, 300);
-}
-
-function printCustomerStatement() {
-  const acc = custState.account;
-  if (!acc) return;
-  const c = acc.customer;
-  const b = acc.balances;
-  const rows = acc.ledger.filter((e) => e.kind !== 'POINTS').slice().reverse();
-  let running = 0;
-  const lines = rows.map((e) => {
-    if (e.kind === 'ACCOUNT') running += e.amount;
-    const label = LEDGER_LABELS[`${e.kind}:${e.type}`] || e.type;
-    return `<tr><td>${custDate(e.createdAt)}</td><td>${custEsc(label)}</td><td>${custEsc(e.reference)}</td>
-      <td class="num">${e.kind === 'ACCOUNT' && e.amount > 0 ? pkr(e.amount) : ''}</td>
-      <td class="num">${e.kind === 'ACCOUNT' && e.amount < 0 ? pkr(-e.amount) : ''}</td>
-      <td class="num">${e.kind === 'CREDIT' ? `${e.amount > 0 ? '+' : '−'}${pkr(Math.abs(e.amount))}` : ''}</td>
-      <td class="num">${e.kind === 'ACCOUNT' ? pkr(running) : ''}</td></tr>`;
-  }).join('');
-  printHtmlDocument(`Statement — ${c.name}`, `
-    <h1>${custEsc(custCompanyName())}</h1>
-    <div class="muted">Customer statement · printed ${new Date().toLocaleString()}</div>
-    <h2>${custEsc(c.name)}</h2>
-    <div class="muted">${[c.phone, c.email, c.companyName].filter(Boolean).map(custEsc).join(' · ')}</div>
-    <div class="grid">
-      <div class="box">Balance due<b>${pkr(b.accountBalance)}</b></div>
-      <div class="box">Store credit<b>${pkr(b.storeCredit)}</b></div>
-      <div class="box">Loyalty points<b>${Math.round(b.points)}</b></div>
-      <div class="box">Credit limit<b>${money(c.creditLimit) ? pkr(c.creditLimit) : 'None'}</b></div>
-    </div>
-    <h2>Account activity</h2>
-    <table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th class="num">Charges</th><th class="num">Payments</th><th class="num">Store credit</th><th class="num">Balance due</th></tr></thead>
-    <tbody>${lines || '<tr><td colspan="7" class="muted">No activity.</td></tr>'}</tbody></table>`);
-}
-
-function printPaymentReceipt(c, entry, balances) {
-  printHtmlDocument('Payment receipt', `
-    <h1>${custEsc(custCompanyName())}</h1>
-    <div class="muted">Payment receipt · ${new Date().toLocaleString()}</div>
-    <h2>Received from ${custEsc(c.name)}</h2>
-    <div class="grid">
-      <div class="box">Amount received<b>${pkr(entry.amount)}</b></div>
-      <div class="box">Method<b>${custEsc(entry.method)}</b></div>
-      <div class="box">Balance remaining<b>${pkr(balances?.accountBalance)}</b></div>
-    </div>
-    ${entry.note ? `<p>${custEsc(entry.note)}</p>` : ''}`);
 }
 
 // ─── Wiring ───────────────────────────────────────────────────────────────────
 (function wireCustomersTab() {
+  for (const [id,step] of [['cust-prev',-1],['cust-next',1]]) {
+    document.getElementById(id)?.addEventListener('click',()=>{
+      custState.page=Math.min(custState.pages,Math.max(1,custState.page+step));
+      closeCustomerDetail(); loadCustomersTab();
+    });
+  }
   const search = document.getElementById('cust-search');
   let t = null;
   search?.addEventListener('input', () => {
     clearTimeout(t);
     t = setTimeout(() => {
       custState.query = search.value;
-      renderCustomerTable();
+      custState.page=1; loadCustomersTab();
     }, 120);
   });
   document.querySelectorAll('#cust-filters [data-filter]').forEach((btn) => btn.addEventListener('click', () => {
     custState.filter = btn.dataset.filter;
     document.querySelectorAll('#cust-filters [data-filter]').forEach((b) => b.classList.toggle('active', b === btn));
-    renderCustomerTable();
+    custState.page=1; loadCustomersTab();
   }));
   document.getElementById('cust-sort')?.addEventListener('change', (e) => {
     custState.sort = e.target.value;
-    renderCustomerTable();
+    custState.page=1; loadCustomersTab();
   });
   document.getElementById('cust-table-body')?.addEventListener('click', (e) => {
     const tr = e.target.closest('tr[data-id]');
@@ -766,7 +736,8 @@ function printPaymentReceipt(c, entry, balances) {
     if (e.target.closest('#cust-btn-close')) closeCustomerDetail();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && opticalCustomersMode() && custState.selectedId) closeCustomerDetail();
+    if (e.key === 'Escape' && opticalCustomersMode() && custState.selectedId &&
+        !document.querySelector('dialog[open], :popover-open')) closeCustomerDetail();
   });
   document.getElementById('cust-btn-new')?.addEventListener('click', () => openCustomerForm(null));
   document.getElementById('cust-btn-loyalty')?.addEventListener('click', openLoyaltySettings);

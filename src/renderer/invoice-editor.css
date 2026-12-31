@@ -50,3 +50,6 @@
 #invoice-editor .ie-delivery-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
 #invoice-editor .ie-delivery-grid label {font-size:12px}
 #invoice-editor .ie-delivery-grid input {margin-top:4px;padding:8px 10px}
+#invoice-editor.ie-purchase :is(#ie-add-customer, #ie-split, .ie-delivery-box, #ie-image, .ie-costs label),
+#invoice-editor.ie-purchase label:has(select[name="copies"]) { display: none; }
+#invoice-editor.ie-purchase input[name="supplierInvoiceNo"] { grid-column: 2; }

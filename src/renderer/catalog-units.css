@@ -1,0 +1,14 @@
+.catalog-units-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.catalog-units-tools input, .catalog-units-tools button, .catalog-category-filter {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line, #dce3ec);
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.catalog-units-list { list-style: none; padding: 0; margin: 0; max-height: 65vh; overflow: auto; }
+.catalog-units-list li { padding: 12px 10px; border-bottom: 1px solid var(--line, #dce3ec); }
+.catalog-units-dialog { width: min(460px, 92vw); max-height: 86vh; border: 1px solid #dce3ec; border-radius: 14px; padding: 20px; }
+.catalog-units-dialog::backdrop { background: #13274173; }

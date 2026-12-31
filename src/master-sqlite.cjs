@@ -170,6 +170,36 @@ function migrate() {
       sync_status TEXT NOT NULL DEFAULT 'PENDING',
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS historical_ledger (
+      id TEXT PRIMARY KEY,
+      legacy_party_id TEXT NOT NULL,
+      party_kind TEXT NOT NULL,
+      party_id TEXT,
+      legacy_txn_id TEXT NOT NULL,
+      txn_date TEXT NOT NULL,
+      type TEXT NOT NULL,
+      ref_no TEXT,
+      debit REAL NOT NULL DEFAULT 0,
+      credit REAL NOT NULL DEFAULT 0,
+      running_balance REAL NOT NULL DEFAULT 0,
+      description TEXT,
+      UNIQUE(legacy_party_id, legacy_txn_id)
+    );
+    CREATE TABLE IF NOT EXISTS historical_parties (
+      legacy_party_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      phone TEXT,
+      address TEXT,
+      credit_limit REAL,
+      balance REAL NOT NULL DEFAULT 0,
+      party_id TEXT,
+      supplier_id TEXT
+    );
+    CREATE TABLE IF NOT EXISTS historical_items (item_id TEXT PRIMARY KEY, item_name TEXT NOT NULL, unit_price REAL, purchase_price REAL, base_unit_id TEXT);
+    CREATE TABLE IF NOT EXISTS historical_lines (line_id TEXT PRIMARY KEY, txn_id TEXT NOT NULL, item_id TEXT, item_name TEXT, quantity REAL, unit_price REAL, line_total REAL, tax REAL, discount REAL, unit_id TEXT);
+    CREATE INDEX IF NOT EXISTS idx_historical_lines_txn ON historical_lines(txn_id);
+    CREATE INDEX IF NOT EXISTS idx_historical_ledger_party ON historical_ledger(party_id, party_kind, txn_date);
     CREATE INDEX IF NOT EXISTS idx_customer_ledger_customer ON customer_ledger(customer_id);
     CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
     CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
@@ -263,6 +293,7 @@ async function open(userDataPath, options = {}) {
   }
   migrate();
   addColumnIfMissing('products', 'image', 'TEXT');
+  addColumnIfMissing('products', 'uploaded_photo_url', 'TEXT');
   addColumnIfMissing('categories', 'code', 'TEXT');
   addColumnIfMissing('categories', 'description', 'TEXT');
   addColumnIfMissing('categories', 'image', 'TEXT');
@@ -333,7 +364,7 @@ function pickImage(row) {
 }
 
 function getCursor() {
-  const row = get('SELECT value FROM sync_state WHERE key = ?', ['master_cursor']);
+  const row = get('SELECT value FROM sync_state WHERE key = ?', ['master_cursor_product_status_v1']);
   return row?.value || null;
 }
 
@@ -341,7 +372,7 @@ function setCursor(cursor) {
   run(
     `INSERT INTO sync_state (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    ['master_cursor', cursor || '']
+    ['master_cursor_product_status_v1', cursor || '']
   );
 }
 
@@ -538,8 +569,8 @@ function upsertProduct(row, fromCloud = false) {
   const hasCostKey = Object.prototype.hasOwnProperty.call(row, 'costPrice')
     || Object.prototype.hasOwnProperty.call(row, 'cost_price')
     || Object.prototype.hasOwnProperty.call(row, 'landingCost');
-  const existing = get('SELECT cost_price, payload, image, sync_status FROM products WHERE id = ?', [id]);
-  if (fromCloud && ['PENDING', 'FAILED', 'LOCAL'].includes(existing?.sync_status)) return;
+  const existing = get('SELECT cost_price, payload, image, uploaded_photo_url, sync_status FROM products WHERE id = ?', [id]);
+  if (fromCloud && !row.isDeleted && ['PENDING', 'FAILED', 'LOCAL'].includes(existing?.sync_status)) return;
   const incomingCost = Number(row.costPrice ?? row.cost_price ?? row.landingCost ?? 0);
   // Don't wipe a known cost when a lean sync payload omits pricing
   const costPrice = hasCostKey
@@ -548,7 +579,11 @@ function upsertProduct(row, fromCloud = false) {
   const prevPayload = parseJson(existing?.payload, {});
   const restaurantFields = mergeRestaurantProductFields(prevPayload, row);
   const incomingImage = nonEmptyImage(pickImage(row), row.mainImage, row.image);
-  const keptImage = incomingImage || nonEmptyImage(existing?.image, prevPayload.mainImage, prevPayload.image);
+  // Keep offline bytes until the photo is acknowledged, or while cloud points to the same photo.
+  const keepOffline = fromCloud && existing?.image?.startsWith('data:image/') &&
+    (!existing.uploaded_photo_url || existing.uploaded_photo_url === incomingImage);
+  const keptImage = keepOffline ? existing.image :
+    incomingImage || nonEmptyImage(existing?.image, prevPayload.mainImage, prevPayload.image);
   const payloadObj = {
     ...prevPayload,
     ...row,
@@ -578,6 +613,7 @@ function upsertProduct(row, fromCloud = false) {
        tax_rate = excluded.tax_rate,
        tax_type = excluded.tax_type,
        current_stock = excluded.current_stock,
+       uploaded_photo_url = CASE WHEN excluded.image = products.image THEN products.uploaded_photo_url END,
        image = CASE
          WHEN excluded.image IS NOT NULL AND TRIM(excluded.image) != '' THEN excluded.image
          ELSE products.image
@@ -815,7 +851,7 @@ function listPendingSuppliers() {
   ).map(mapSupplierRow);
 }
 
-function upsertCustomer(row) {
+function upsertCustomer(row, deferSave = false) {
   const id = row.id || row._id;
   if (!id) return;
   const name = row.name || row.companyName || '';
@@ -848,7 +884,7 @@ function upsertCustomer(row) {
       row.updatedAt || new Date().toISOString(),
     ]
   );
-  persist();
+  if (!deferSave) persist();
 }
 
 function searchCustomers({ query = '', limit = 20 } = {}) {
@@ -972,6 +1008,22 @@ function addCustomerLedgerEntries(entries = []) {
 
 // Reconcile only invoice movements. Opening balances, receipts, manual
 // adjustments and the loyalty/store-credit wallets remain independent.
+function reconcilePosPayments(payments, localIds) {
+  let changed = false;
+  for (const payment of payments) {
+    const id = 'pos-payment:' + payment.clientId;
+    if (!payment.customerId || !payment.clientId || !(payment.amount > 0)
+        || localIds.has(payment.clientId) || get('SELECT id FROM customer_ledger WHERE id = ?', [id])) continue;
+    if (!getCustomerById(payment.customerId)) continue;
+    ensureCustomerOpening(payment.customerId);
+    insertLedgerRow({ id, customerId: payment.customerId, kind:'ACCOUNT', type:'PAYMENT',
+      amount:-payment.amount, reference:payment.reference, createdAt:payment.date,
+      note:'Payment received' }, 'SYNCED');
+    changed = true;
+  }
+  if (changed) persist();
+}
+
 function reconcilePosCredit(invoices) {
   if (!Array.isArray(invoices)) return;
   const key = 'pos_credit_references';
@@ -1019,12 +1071,30 @@ function reconcilePosCredit(invoices) {
   }
 }
 
-function balancesFromRows(rows) {
-  const out = { points: 0, storeCredit: 0, accountBalance: 0 };
+const cloudBaseKey = 'customer_credit_base_by_id_v1';
+function saveCustomerBases(bases) {
+  if (!bases || typeof bases !== 'object' || Array.isArray(bases) ||
+      !Object.values(bases).every(Number.isFinite)) return;
+  const value = JSON.stringify(bases);
+  if (get('SELECT value FROM sync_state WHERE key=?', [cloudBaseKey])?.value === value) return;
+  run('INSERT OR REPLACE INTO sync_state(key,value) VALUES (?,?)', [cloudBaseKey,value]);
+  persist();
+}
+
+function customerBases() {
+  return JSON.parse(get('SELECT value FROM sync_state WHERE key=?', [cloudBaseKey])?.value || '{}');
+}
+
+function hasCustomerBase(id) {
+  return Object.hasOwn(customerBases(), id);
+}
+
+function balancesFromRows(rows, cloudBase) {
+  const out = { points: 0, storeCredit: 0, accountBalance: cloudBase ?? 0 };
   for (const r of rows) {
     if (r.kind === 'POINTS') out.points += Number(r.points) || 0;
     else if (r.kind === 'CREDIT') out.storeCredit += Number(r.amount) || 0;
-    else if (r.kind === 'ACCOUNT') out.accountBalance += Number(r.amount) || 0;
+    else if (r.kind === 'ACCOUNT' && !(r.is_opening && cloudBase != null)) out.accountBalance += Number(r.amount) || 0;
   }
   out.points = Math.round(out.points * 100) / 100;
   out.storeCredit = Math.round(out.storeCredit * 100) / 100;
@@ -1035,10 +1105,15 @@ function balancesFromRows(rows) {
 function getCustomerBalances(customerId) {
   if (ensureCustomerOpening(customerId)) persist();
   const rows = all(
-    `SELECT kind, SUM(points) AS points, SUM(amount) AS amount FROM customer_ledger WHERE customer_id = ? GROUP BY kind`,
+    `SELECT kind, type='OPENING' AS is_opening, SUM(points) AS points, SUM(amount) AS amount FROM customer_ledger WHERE customer_id = ? GROUP BY kind,is_opening`,
     [customerId]
   );
-  return balancesFromRows(rows);
+  const bases = customerBases();
+  const out = balancesFromRows(rows, bases[customerId]);
+  if (Object.hasOwn(bases, customerId)) return out;
+  const h = all(`SELECT COALESCE(SUM(debit),0) debit, COALESCE(SUM(credit),0) credit FROM historical_ledger WHERE party_id = ? AND party_kind = 'CUSTOMER'`, [customerId])[0];
+  out.accountBalance = Math.round((out.accountBalance + Number(h?.debit || 0) - Number(h?.credit || 0)) * 100) / 100;
+  return out;
 }
 
 /** Balances for every customer, keyed by id (one query for list screens). */
@@ -1047,20 +1122,26 @@ function getAllCustomerBalances() {
   let inserted = false;
   ids.forEach((id) => { if (ensureCustomerOpening(id)) inserted = true; });
   if (inserted) persist();
-  const rows = all(`SELECT customer_id, kind, SUM(points) AS points, SUM(amount) AS amount FROM customer_ledger GROUP BY customer_id, kind`);
+  const bases = customerBases();
+  const rows = all(`SELECT customer_id, kind, type='OPENING' AS is_opening, SUM(points) AS points, SUM(amount) AS amount FROM customer_ledger GROUP BY customer_id, kind,is_opening`);
   const grouped = new Map();
   rows.forEach((r) => {
     if (!grouped.has(r.customer_id)) grouped.set(r.customer_id, []);
     grouped.get(r.customer_id).push(r);
   });
   const out = {};
-  grouped.forEach((list, cid) => { out[cid] = balancesFromRows(list); });
+  grouped.forEach((list, cid) => { out[cid] = balancesFromRows(list, bases[cid]); });
+  all(`SELECT party_id, COALESCE(SUM(debit),0) debit, COALESCE(SUM(credit),0) credit FROM historical_ledger WHERE party_kind='CUSTOMER' AND party_id IS NOT NULL GROUP BY party_id`).forEach((r) => {
+    if (Object.hasOwn(bases, r.party_id)) return;
+    out[r.party_id] = out[r.party_id] || {points:0, storeCredit:0, accountBalance:0};
+    out[r.party_id].accountBalance = Math.round((out[r.party_id].accountBalance + Number(r.debit) - Number(r.credit)) * 100) / 100;
+  });
   return out;
 }
 
 function listCustomerLedger(customerId, limit = 500) {
   if (ensureCustomerOpening(customerId)) persist();
-  return all(
+  const current = all(
     `SELECT * FROM customer_ledger WHERE customer_id = ? ORDER BY created_at DESC LIMIT ?`,
     [customerId, Math.max(1, Number(limit) || 500)]
   ).map((r) => ({
@@ -1076,6 +1157,13 @@ function listCustomerLedger(customerId, limit = 500) {
     syncStatus: r.sync_status,
     createdAt: r.created_at,
   }));
+  const historical = all(`SELECT id, party_id customer_id, type, ref_no reference, description note, txn_date created_at, debit, credit, running_balance FROM historical_ledger WHERE party_id = ? AND party_kind='CUSTOMER' ORDER BY txn_date DESC LIMIT ?`, [customerId, Math.max(1, Number(limit) || 500)])
+    .map(r => ({id:r.id, customerId:r.customer_id, kind:'ACCOUNT', type:r.type, points:0, amount:Number(r.debit)-Number(r.credit), reference:r.reference||'', note:r.note||'', createdAt:r.created_at, debit:Number(r.debit), credit:Number(r.credit), historical:true, syncStatus:'HISTORICAL'}));
+  return current.concat(historical).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).slice(0, Math.max(1, Number(limit)||500));
+}
+
+function listHistoricalLedger(partyId, kind, limit = 5000) {
+  return all(`SELECT h.id, h.txn_date date, h.type, h.ref_no reference, h.description label, h.debit, h.credit, h.running_balance balance, h.legacy_txn_id FROM historical_ledger h WHERE h.party_id = ? AND h.party_kind = ? ORDER BY h.txn_date, h.legacy_txn_id LIMIT ?`, [partyId, String(kind || '').toUpperCase(), Math.max(1, Number(limit) || 5000)]).map(r => ({...r, debit:Number(r.debit)||0, credit:Number(r.credit)||0, historical:true, items: all('SELECT item_name name,quantity qty,unit_id unit,unit_price rate,line_total amount FROM historical_lines WHERE txn_id=? ORDER BY line_id',[r.legacy_txn_id])}));
 }
 
 /** Post contra entries for every ledger row tied to a sale reference (void). */
@@ -1135,11 +1223,40 @@ function keepOnlyProductIds(ids) {
   persist();
 }
 
+function missingVersions(table, versions) {
+  if (!['products', 'categories', 'subcategories', 'customers', 'suppliers'].includes(table)) {
+    throw new Error('Unknown catalog table');
+  }
+  if (!versions.length) return [];
+  const fields = table === 'customers' ? 'id, updated_at' : 'id, updated_at, sync_status, sync_id'
+    + (table === 'products' ? ', is_active, is_deleted' : '');
+  const local = all(`SELECT ${fields} FROM ${table}`);
+  const byId = new Map(local.map(r => [r.id, r]));
+  const bySync = new Map(local.map(r => [r.sync_id, r]));
+  return versions.filter(([id, stamp, syncId, active, deleted = false]) => {
+    const row = byId.get(id) || (syncId && bySync.get(syncId));
+    if (table === 'products' && deleted && row?.sync_status !== 'SYNCED') return true;
+    return !row || ((!row.sync_status || row.sync_status === 'SYNCED')
+      && (Date.parse(row.updated_at) !== stamp ||
+        (table === 'products' && typeof active === 'boolean' &&
+          (Boolean(row.is_deleted) !== deleted || Boolean(row.is_active) !== active))));
+  }).map(([id]) => id);
+}
+
 function applyPage(page) {
   if (!db) throw new Error('Local catalog is not open');
-  for (const row of page.categories || []) upsertCategory(row);
-  for (const row of page.subcategories || []) upsertSubcategory(row);
-  for (const row of page.products || []) upsertProduct(row, true);
+  for (const table of ['categories', 'subcategories', 'products']) {
+    for (const row of page[table] || []) {
+      const id = resolveSyncId(table, row.syncId, row.id);
+      const local = get(`SELECT sync_status, updated_at FROM ${table} WHERE id = ?`, [id]);
+      if (local && !(table === 'products' && row.isDeleted) && (['PENDING', 'FAILED', 'LOCAL'].includes(local.sync_status)
+          || Date.parse(local.updated_at) > Date.parse(row.updatedAt))) continue;
+      const incoming = { ...row, syncId: row.syncId || id };
+      if (table === 'products') upsertProduct(incoming, true);
+      else if (table === 'categories') upsertCategory(incoming);
+      else upsertSubcategory(incoming);
+    }
+  }
   // Keep historical payloads and protect edits newer than the deactivation.
   for (const row of page.inactiveProducts || []) {
     if (!row?.id || !Number.isFinite(Date.parse(row.updatedAt))) continue;
@@ -1148,7 +1265,10 @@ function applyPage(page) {
            AND (sync_status = 'SYNCED' OR julianday(updated_at) < julianday(?))`,
         [row.id, row.updatedAt]);
   }
-  for (const row of page.customers || []) upsertCustomer(row);
+  for (const row of page.customers || []) {
+    if (row.isDeleted) run('UPDATE customers SET is_deleted = 1, updated_at = ? WHERE id = ?', [row.updatedAt, row.id]);
+    else upsertCustomer(row, true);
+  }
   for (const row of page.suppliers || []) upsertSupplier(row);
   if (page.nextCursor) setCursor(page.nextCursor);
   persist();
@@ -1375,11 +1495,21 @@ function scanKeysOf(product) {
     .filter(Boolean);
 }
 
-function findByScanCode(code) {
+function findByScanCode(code, includeInactive = false) {
   const needle = String(code || '').trim().toLowerCase();
   if (!needle) return null;
-  const rows = all(`SELECT * FROM products WHERE is_deleted = 0 AND is_active = 1`);
+  const filter = includeInactive ? '' : 'WHERE is_deleted = 0 AND is_active = 1';
+  const rows = all(`SELECT * FROM products ${filter}`);
   return rows.map(mapProduct).find((p) => scanKeysOf(p).includes(needle)) || null;
+}
+
+function findInactiveSaleItem(items = []) {
+  for (const item of items) {
+    if (item.isCustom || !item.productId) continue;
+    const row = get('SELECT name FROM products WHERE id = ? AND (is_active = 0 OR is_deleted = 1)', [item.productId]);
+    if (row) return row.name || item.productName || 'Item';
+  }
+  return null;
 }
 
 function mapProduct(row) {
@@ -1404,6 +1534,7 @@ function mapProduct(row) {
     category: extra.category || extra.categoryId || row.category_id || '',
     subCategory: extra.subCategory || extra.subcategoryId || row.subcategory_id || '',
     isActive: row.is_active === 1,
+    isDeleted: row.is_deleted === 1,
     mainImage: image,
     image,
     stockUnitName: row.stock_unit_name || extra.stockUnitName || extra.stockUnit || 'Pcs',
@@ -1886,7 +2017,7 @@ function saveProduct(payload = {}) {
   const name = String(payload.name || '').trim();
   if (!name) return { success: false, message: 'Name is required' };
   const id = payload.id || crypto.randomUUID();
-  const existing = get('SELECT payload FROM products WHERE id = ?', [id]);
+  const existing = get('SELECT payload, is_active, sync_status, updated_at FROM products WHERE id = ?', [id]);
   const prev = parseJson(existing?.payload, {});
   let sku = String(payload.sku || prev.sku || '').trim();
   if (!sku) sku = generateSku(name);
@@ -1929,13 +2060,43 @@ function saveProduct(payload = {}) {
     images,
     mainImage: payload.mainImage || payload.image || images[0] || '',
     image: payload.image || payload.mainImage || images[0] || '',
-    isActive: payload.isActive !== false,
+    isActive: payload.isActive ?? (existing ? existing.is_active !== 0 : true),
+    reactivateFrom: payload.isActive === false ? null :
+      existing?.is_active === 0 && existing.sync_status === 'SYNCED' && payload.isActive === true
+        ? existing.updated_at : existing?.sync_status !== 'SYNCED' ? prev.reactivateFrom : null,
     isDeleted: false,
     updatedAt: new Date().toISOString(),
   };
   upsertProduct({ ...merged, payload: JSON.stringify(merged) });
   persist();
   return { success: true, data: { id, name, sku } };
+}
+
+function setCachedProductStatus(id, isActive, serverUpdatedAt = null) {
+  const row = get('SELECT payload, is_deleted, sync_status, updated_at FROM products WHERE id = ?', [id]);
+  if (!row || row.is_deleted) return { success: false, message: 'Item unavailable.' };
+  const payload = parseJson(row.payload, {});
+  const synced = row.sync_status === 'SYNCED';
+  const updatedAt = serverUpdatedAt
+    ? (synced ? serverUpdatedAt : row.updated_at)
+    : new Date().toISOString();
+  const reactivation = !serverUpdatedAt && isActive && synced ? row.updated_at
+    : !serverUpdatedAt && isActive ? payload.reactivateFrom : null;
+  const syncStatus = serverUpdatedAt ? row.sync_status : 'PENDING';
+  run('UPDATE products SET is_active = ?, sync_status = ?, updated_at = ?, payload = ? WHERE id = ?', [
+    isActive ? 1 : 0, syncStatus, updatedAt,
+    JSON.stringify({ ...payload, isActive, syncStatus, updatedAt, reactivateFrom: reactivation }),
+    id,
+  ]);
+  persist();
+  return { success: true, data: { pending: !serverUpdatedAt } };
+}
+
+function confirmProductInBin(ids) {
+  for (const id of new Set(ids)) {
+    run(`UPDATE products SET is_active = 0, is_deleted = 1, sync_status = 'SYNCED' WHERE id = ?`, [id]);
+  }
+  persist();
 }
 
 function deleteProduct(id) {
@@ -2039,43 +2200,6 @@ function renameProductId(oldId, newId) {
 }
 
 /**
- * Reads the client's pending local catalog records (created/edited while
- * offline). Every record is handed a stable `syncId` (generated if missing) so
- * the cloud can upsert by it without creating duplicates.
- *
- * @returns {{categories: object[], subcategories: object[], products: object[]}}
- */
-/**
- * One-time: re-queue restaurant-typed products so itemType / sold-by units
- * reach the cloud after the restaurant POS fields were added.
- */
-function requeueRestaurantProductFieldsOnce() {
-  // v2: re-push after sync wipe fix so cloud gets MENU_ITEM / sold-by again
-  const flag = get('SELECT value FROM sync_state WHERE key = ?', ['restaurant_fields_requeued_v2']);
-  if (flag?.value === '1') return false;
-  const rows = all(`SELECT id, payload FROM products WHERE is_deleted = 0`);
-  let n = 0;
-  for (const row of rows) {
-    const extra = parseJson(row.payload, {});
-    const t = String(extra.itemType || '').toUpperCase();
-    if (['MENU_ITEM', 'INGREDIENT', 'MODIFIER'].includes(t)) {
-      run(
-        `UPDATE products SET sync_status = '${SYNC_PENDING}', updated_at = ? WHERE id = ?`,
-        [new Date().toISOString(), row.id]
-      );
-      n += 1;
-    }
-  }
-  run(
-    `INSERT INTO sync_state (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    ['restaurant_fields_requeued_v2', '1']
-  );
-  if (n) persist();
-  return n > 0;
-}
-
-/**
  * A previous bug assigned one UUID to every row whose sync_id was NULL.
  * Shared sync ids make Push treat thousands of products as one cloud record,
  * then fail on SKU unique constraints and retry the whole catalog every time.
@@ -2089,11 +2213,7 @@ function repairDuplicateAndMissingSyncIds() {
     for (const row of missing) {
       run(
         `UPDATE ${table}
-         SET sync_id = ?,
-             sync_status = CASE
-               WHEN sync_status IS NULL OR sync_status = '${SYNC_SYNCED}' THEN '${SYNC_PENDING}'
-               ELSE sync_status
-             END
+         SET sync_id = ?
          WHERE id = ?`,
         [crypto.randomUUID(), row.id]
       );
@@ -2110,7 +2230,7 @@ function repairDuplicateAndMissingSyncIds() {
       const rows = all(`SELECT id FROM ${table} WHERE sync_id = ?`, [dup.sync_id]);
       for (const row of rows.slice(1)) {
         run(
-          `UPDATE ${table} SET sync_id = ?, sync_status = '${SYNC_PENDING}' WHERE id = ?`,
+          `UPDATE ${table} SET sync_id = ? WHERE id = ?`,
           [crypto.randomUUID(), row.id]
         );
         changed += 1;
@@ -2129,16 +2249,31 @@ function repairDuplicateAndMissingSyncIds() {
   return changed;
 }
 
+// Older releases marked items synced after stripping inline photos. A missing
+// acknowledgement also picks those up without resending prices or inventory.
+const pendingPhoto = `sync_status = 'SYNCED' AND is_deleted = 0
+  AND uploaded_photo_url IS NULL AND image LIKE 'data:image/%'`;
+
+function pendingPhotoIds() {
+  return all(`SELECT id FROM products WHERE ${pendingPhoto}`).map(row => row.id);
+}
+
+function pendingPhotoById(id) {
+  return get(`SELECT image, name FROM products WHERE id = ? AND ${pendingPhoto}`, [id]);
+}
+
+function finishPhoto(id, image, url) {
+  run('UPDATE products SET uploaded_photo_url = ? WHERE id = ? AND image = ?', [url, id, image]);
+  persist();
+}
+
 function listPendingSync() {
   const now = new Date().toISOString();
-  try {
-    requeueRestaurantProductFieldsOnce();
-  } catch (_) { /* ignore */ }
   repairDuplicateAndMissingSyncIds();
 
   const categories = all(
     `SELECT c.* FROM categories c
-     WHERE (c.sync_status IS NULL OR c.sync_status != 'SYNCED')
+     WHERE c.sync_status IN ('PENDING', 'FAILED')
        AND (c.is_deleted = 0 OR c.is_deleted IS NULL)`
   ).map((row) => ({
     id: row.id,
@@ -2155,7 +2290,7 @@ function listPendingSync() {
   const subcategories = all(
     `SELECT s.*, p.sync_id AS parent_sync_id FROM subcategories s
      LEFT JOIN categories p ON p.id = s.category_id
-     WHERE (s.sync_status IS NULL OR s.sync_status != 'SYNCED')
+     WHERE s.sync_status IN ('PENDING', 'FAILED')
        AND (s.is_deleted = 0 OR s.is_deleted IS NULL)`
   ).map((row) => ({
     id: row.id,
@@ -2185,7 +2320,7 @@ function listPendingSync() {
      LEFT JOIN subcategories s ON s.id = pr.subcategory_id
      LEFT JOIN subcategories s2 ON s2.id = pr.category_id
      LEFT JOIN categories p2 ON p2.id = s2.category_id
-     WHERE (pr.sync_status IS NULL OR pr.sync_status != 'SYNCED')
+     WHERE pr.sync_status IN ('PENDING', 'FAILED')
        AND (pr.is_deleted = 0 OR pr.is_deleted IS NULL)`
   ).map((row) => {
     const extra = parseJson(row.payload, {});
@@ -2221,6 +2356,7 @@ function listPendingSync() {
       categoryName,
       subcategoryName,
       isActive: row.is_active !== 0,
+      ...(row.is_active && extra.reactivateFrom ? { reactivateFrom: extra.reactivateFrom } : {}),
       isDeleted: row.is_deleted === 1,
       updatedAt: row.updated_at || now,
     };
@@ -2272,7 +2408,7 @@ function sanitizeRecordsForPush(records) {
  *
  * @param {object} result ingest result: { pushed, mapping, summary }
  */
-function markSynced(result) {
+function markSynced(result, sent) {
   if (!result || !result.pushed) return false;
   const mapping = result.mapping || {};
   const now = new Date().toISOString();
@@ -2283,7 +2419,12 @@ function markSynced(result) {
   ];
 
   for (const group of groups) {
+    const versions = new Map((sent?.[group.table] || []).map(r => [r.syncId, r.updatedAt]));
     for (const item of group.list) {
+      if (sent) {
+        const row = get(`SELECT updated_at FROM ${group.table} WHERE sync_id = ?`, [item.syncId]);
+        if (!row || !versions.has(item.syncId) || row.updated_at !== versions.get(item.syncId)) continue;
+      }
       if (!item || item.action === 'failed' || !item.syncId) continue;
       const cloudId = mapping[item.syncId] || item.cloudId;
       if (cloudId) {
@@ -2295,8 +2436,8 @@ function markSynced(result) {
         }
       }
       run(
-        `UPDATE ${group.table} SET sync_status = '${SYNC_SYNCED}', last_synced_at = ? WHERE sync_id = ?`,
-        [now, item.syncId]
+        `UPDATE ${group.table} SET sync_status = '${SYNC_SYNCED}', last_synced_at = ?, updated_at = COALESCE(?, updated_at) WHERE sync_id = ?`,
+        [now, item.updatedAt || null, item.syncId]
       );
     }
   }
@@ -2321,7 +2462,7 @@ function pendingCounts() {
   return {
     categories: get(`SELECT COUNT(*) AS n FROM categories WHERE sync_status != '${SYNC_SYNCED}' OR sync_status IS NULL`)?.n || 0,
     subcategories: get(`SELECT COUNT(*) AS n FROM subcategories WHERE sync_status != '${SYNC_SYNCED}' OR sync_status IS NULL`)?.n || 0,
-    products: get(`SELECT COUNT(*) AS n FROM products WHERE sync_status != '${SYNC_SYNCED}' OR sync_status IS NULL`)?.n || 0,
+    products: get(`SELECT COUNT(*) AS n FROM products WHERE sync_status != '${SYNC_SYNCED}' OR sync_status IS NULL OR (${pendingPhoto})`)?.n || 0,
     suppliers: get(`SELECT COUNT(*) AS n FROM suppliers WHERE sync_status != '${SYNC_SYNCED}' OR sync_status IS NULL`)?.n || 0,
     stockMovements: listPendingStockMovements().length,
   };
@@ -2343,9 +2484,11 @@ module.exports = {
   reloadFromDisk,
   reloadFromDiskSafe,
   applyPage,
+  missingVersions,
   keepOnlyProductIds,
   searchProducts,
   findByScanCode,
+  findInactiveSaleItem,
   searchCustomers,
   getCustomerById,
   upsertCustomer,
@@ -2354,7 +2497,11 @@ module.exports = {
   getCustomerBalances,
   getAllCustomerBalances,
   reconcilePosCredit,
+  saveCustomerBases,
+  hasCustomerBase,
+  reconcilePosPayments,
   listCustomerLedger,
+  listHistoricalLedger,
   listLedgerBetween,
   reverseLedgerForReference,
 
@@ -2385,8 +2532,10 @@ module.exports = {
   patchProductCost,
   saveProduct,
   deleteProduct,
+  confirmProductInBin,
+  setCachedProductStatus,
   newSyncId,
-  listPendingSync,
+  listPendingSync, pendingPhotoIds, pendingPhotoById, finishPhoto,
   markSynced,
   markFailed,
   pendingCounts,

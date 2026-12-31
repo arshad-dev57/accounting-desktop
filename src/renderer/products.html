@@ -169,6 +169,8 @@
       .mini-card .mini-err { color: #b91c1c; font-size: 12px; min-height: 16px; margin: 8px 0; }
       .mini-actions { display: flex; justify-content: flex-end; gap: 8px; }
     </style>
+    <link rel="stylesheet" href="./item-supplier-picker.css">
+    <link rel="stylesheet" href="./catalog-units.css">
   </head>
   <body>
     <div class="app">
@@ -179,6 +181,7 @@
           <div class="loc-picker">
             <select id="location-select" title="Location"></select>
           </div>
+          <button class="btn-ghost" id="btn-units" type="button">Units</button>
           <button class="btn-ghost" id="btn-categories" type="button">Categories</button>
           <button class="btn-ghost" id="btn-back" type="button">← POS</button>
         </div>
@@ -186,8 +189,10 @@
       <div class="main">
         <div class="view show" id="list-view">
           <div class="toolbar">
+            <select id="prod-category-filter" class="catalog-category-filter" aria-label="Item category"><option value="">All categories</option></select>
             <input id="search" type="text" placeholder="Search by name, SKU, or barcode..." />
             <button class="btn-ghost" id="btn-scan" type="button">📷 Scan QR/Barcode</button>
+            <button type="button" id="items-bin" class="btn-refresh">Bin</button>
             <button class="btn-brand" id="btn-add" type="button">+ Add Item</button>
           </div>
           <div class="panel" id="table-wrap"></div>
@@ -215,10 +220,24 @@
       </div>
     </div>
     
+    <dialog id="units-dialog" class="catalog-units-dialog" aria-label="Units">
+      <h2>Units</h2>
+      <div class="catalog-units-tools">
+        <input type="search" data-unit-search placeholder="Search units" aria-label="Search units">
+        <button type="button" data-unit-refresh>Refresh</button>
+        <form method="dialog"><button type="submit">Close</button></form>
+      </div>
+      <p data-unit-status role="status"></p>
+      <ul class="catalog-units-list" data-unit-list></ul>
+    </dialog>
     <script src="./session-guard.js"></script>
     <script src="./location.js"></script>
     <script src="./scan-code.js"></script>
     <script src="./product-codes.js"></script>
+    <script src="./pos-bin.js"></script>
+    <script src="./party-search.js"></script>
+    <script src="./item-supplier-picker.js"></script>
+    <script src="./catalog-units.js"></script>
     <script src="./products.js"></script>
   </body>
 </html>

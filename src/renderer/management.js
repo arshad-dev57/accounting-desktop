@@ -135,8 +135,9 @@ async function loadUsers() {
   terminals = asList(termRes);
   const users = asList(usersRes);
   wrap.innerHTML = `
-    <div class="row">
+    <div class="row" style="display:flex;align-items:center;justify-content:space-between">
       <h2>User terminal assignment (${users.length})</h2>
+      <button class="btn btn-brand" id="btn-add-user" type="button">+ Add User</button>
     </div>
     <p class="muted" style="margin-bottom:12px">
       Assign each cashier a POS terminal. On login they will only see that terminal, and an open shift will resume automatically.
@@ -148,6 +149,7 @@ async function loadUsers() {
             <th>User</th>
             <th>Role</th>
             <th>Locations</th>
+            <th>Pages</th>
             <th>Assigned terminal</th>
             <th></th>
           </tr>
@@ -155,6 +157,10 @@ async function loadUsers() {
         <tbody>
           ${users.map((u) => {
             const locNames = (u.locations || []).map((l) => l.name).filter(Boolean).join(', ') || '—';
+            const granted = window.PosPagePerms ? PosPagePerms.grantedPagesFromUser(u) : new Set();
+            const pagesText = granted.size
+              ? [...granted].map((p) => PosPagePerms.labelForPage(p)).join(', ')
+              : 'Cashier defaults';
             const opts = [
               `<option value="">— No terminal —</option>`,
               ...terminals.map((t) => {
@@ -170,10 +176,14 @@ async function loadUsers() {
               </td>
               <td>${u.role || 'user'}</td>
               <td class="muted">${locNames}</td>
+              <td class="muted" style="max-width:220px" title="${pagesText.replace(/"/g, '&quot;')}">
+                <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${pagesText}</div>
+                <button class="btn user-pages-edit" data-user="${u.id}" type="button" style="margin-top:4px;padding:2px 8px;font-size:12px">Edit pages</button>
+              </td>
               <td><select class="user-terminal-select" data-user="${u.id}">${opts}</select></td>
               <td><button class="btn btn-brand user-terminal-save" data-user="${u.id}" type="button">Save</button></td>
             </tr>`;
-          }).join('') || '<tr><td colspan="5" class="muted">No users found</td></tr>'}
+          }).join('') || '<tr><td colspan="6" class="muted">No users found</td></tr>'}
         </tbody>
       </table>
     </div>`;
@@ -195,6 +205,185 @@ async function loadUsers() {
       btn.textContent = 'Saved';
       setTimeout(() => { btn.textContent = 'Save'; }, 1200);
     });
+  });
+
+  wrap.querySelectorAll('.user-pages-edit').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const user = users.find((u) => String(u.id) === String(btn.dataset.user));
+      if (user) openUserPagesModal(user);
+    });
+  });
+
+  document.getElementById('btn-add-user')?.addEventListener('click', () => {
+    openAddUserModal(terminals);
+  });
+}
+
+// Shared page-permissions checklist (Add User + Edit pages modals).
+function pagesChecklistHtml(selected) {
+  const perms = window.PosPagePerms;
+  return `
+    <div style="display:flex;gap:8px;margin-bottom:10px">
+      <button class="btn" type="button" id="user-pages-all">Select all</button>
+      <button class="btn" type="button" id="user-pages-defaults">Cashier defaults</button>
+      <span class="muted" id="user-pages-count" style="margin-left:auto"></span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;max-height:40vh;overflow:auto">
+      ${perms.CATALOG.map((p) => `
+        <label style="display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--line,#e2e8f0);border-radius:8px;cursor:pointer">
+          <input type="checkbox" data-page-check="${p.page}" ${selected.has(p.page) ? 'checked' : ''} />
+          <span>${p.label}</span>
+        </label>`).join('')}
+    </div>`;
+}
+
+function wirePagesChecklist(selected) {
+  const perms = window.PosPagePerms;
+  const render = () => {
+    document.querySelectorAll('#modal-body [data-page-check]').forEach((box) => {
+      box.checked = selected.has(box.dataset.pageCheck);
+    });
+    const hint = document.getElementById('user-pages-count');
+    if (hint) hint.textContent = `${selected.size} page(s) allowed`;
+  };
+  document.querySelectorAll('#modal-body [data-page-check]').forEach((box) => {
+    box.addEventListener('change', () => {
+      box.checked ? selected.add(box.dataset.pageCheck) : selected.delete(box.dataset.pageCheck);
+      render();
+    });
+  });
+  document.getElementById('user-pages-all').addEventListener('click', () => {
+    perms.CATALOG.forEach((p) => selected.add(p.page));
+    render();
+  });
+  document.getElementById('user-pages-defaults').addEventListener('click', () => {
+    selected.clear();
+    perms.defaultCashierPages().forEach((p) => selected.add(p));
+    render();
+  });
+  render();
+}
+
+function openAddUserModal(terminals) {
+  const perms = window.PosPagePerms;
+  if (!perms) return;
+  const selected = perms.defaultCashierPages();
+
+  openModal(`
+    <h3 style="margin:0 0 12px">Add User</h3>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <label>First name *<br><input id="au-first" style="width:100%;padding:7px;border:1px solid var(--line,#e2e8f0);border-radius:6px"></label>
+      <label>Last name *<br><input id="au-last" style="width:100%;padding:7px;border:1px solid var(--line,#e2e8f0);border-radius:6px"></label>
+      <label style="grid-column:1/-1">Email *<br><input id="au-email" type="email" style="width:100%;padding:7px;border:1px solid var(--line,#e2e8f0);border-radius:6px"></label>
+      <label>Password *<br><input id="au-pass" type="password" minlength="6" style="width:100%;padding:7px;border:1px solid var(--line,#e2e8f0);border-radius:6px"></label>
+      <label>Phone<br><input id="au-phone" style="width:100%;padding:7px;border:1px solid var(--line,#e2e8f0);border-radius:6px"></label>
+      <label>Role<br><select id="au-role" style="width:100%;padding:7px;border:1px solid var(--line,#e2e8f0);border-radius:6px">
+        <option value="cashier">Cashier</option>
+        <option value="user">User</option>
+        <option value="manager">Manager</option>
+        <option value="admin">Admin</option>
+      </select></label>
+      <label>Assigned terminal<br><select id="au-terminal" style="width:100%;padding:7px;border:1px solid var(--line,#e2e8f0);border-radius:6px">
+        <option value="">— No terminal —</option>
+        ${(terminals || []).map((t) => `<option value="${t.id}">${t.name || t.code}${t.location?.name ? ` · ${t.location.name}` : ''}</option>`).join('')}
+      </select></label>
+    </div>
+    <h4 style="margin:14px 0 6px">Page access</h4>
+    <p class="muted" style="margin:0 0 8px">Only the checked pages will show on this user's POS / terminal.</p>
+    ${pagesChecklistHtml(selected)}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button class="btn" type="button" id="au-cancel">Cancel</button>
+      <button class="btn btn-brand" type="button" id="au-save">Create user</button>
+    </div>`);
+
+  wirePagesChecklist(selected);
+
+  document.getElementById('au-role').addEventListener('change', (e) => {
+    selected.clear();
+    if (e.target.value === 'admin') {
+      perms.CATALOG.forEach((p) => selected.add(p.page));
+    } else {
+      perms.defaultCashierPages().forEach((p) => selected.add(p));
+      if (e.target.value === 'manager') {
+        perms.CATALOG.forEach((p) => {
+          if (p.page !== 'pos-profile') selected.add(p.page);
+        });
+      }
+    }
+    wirePagesChecklist(selected);
+  });
+
+  document.getElementById('au-cancel').addEventListener('click', closeModal);
+  document.getElementById('au-save').addEventListener('click', async () => {
+    const val = (id) => document.getElementById(id)?.value.trim() || '';
+    const firstName = val('au-first');
+    const lastName = val('au-last');
+    const email = val('au-email');
+    const password = val('au-pass');
+    if (!firstName || !lastName || !email || !password) {
+      return alert('First name, last name, email and password are required');
+    }
+    if (password.length < 6) return alert('Password must be at least 6 characters');
+    const saveBtn = document.getElementById('au-save');
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Creating…';
+    const body = {
+      firstName,
+      lastName,
+      email,
+      password,
+      phone: val('au-phone'),
+      role: val('au-role') || 'cashier',
+      locationIds: [],
+      permissions: perms.toApiPayload(selected),
+    };
+    const terminalId = val('au-terminal');
+    if (terminalId) body.assignedTerminalId = terminalId;
+    const res = await api.pos.createUser(body);
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Create user';
+    if (!res?.success) {
+      return alert(res?.message || 'Could not create user');
+    }
+    closeModal();
+    loadUsers();
+  });
+}
+
+function openUserPagesModal(user) {
+  const perms = window.PosPagePerms;
+  if (!perms) return;
+  const granted = perms.grantedPagesFromUser(user);
+  const selected = granted.size ? new Set(granted) : perms.defaultCashierPages();
+  const name = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email || 'User';
+
+  openModal(`
+    <h3 style="margin:0 0 4px">Page access — ${name}</h3>
+    <p class="muted" style="margin:0 0 12px">Only the checked pages will appear in the POS sidebar for this user after their next login.</p>
+    ${pagesChecklistHtml(selected)}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button class="btn" type="button" id="user-pages-cancel">Cancel</button>
+      <button class="btn btn-brand" type="button" id="user-pages-save">Save pages</button>
+    </div>`);
+
+  wirePagesChecklist(selected);
+  document.getElementById('user-pages-cancel').addEventListener('click', closeModal);
+  document.getElementById('user-pages-save').addEventListener('click', async () => {
+    const saveBtn = document.getElementById('user-pages-save');
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving…';
+    const res = await api.pos.updateUserPermissions({
+      userId: user.id,
+      permissions: perms.toApiPayload(selected),
+    });
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Save pages';
+    if (!res?.success) {
+      alert(res?.message || 'Could not save page access');
+      return;
+    }
+    closeModal();
+    loadUsers();
   });
 }
 
