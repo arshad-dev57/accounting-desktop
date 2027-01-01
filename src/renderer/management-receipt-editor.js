@@ -94,7 +94,6 @@
       ['rcp-show-sku', 'showSku'],
       ['rcp-show-cashier', 'showCashier'],
       ['rcp-show-terminal', 'showTerminal'],
-      ['rcp-show-loyalty', 'showLoyalty'],
     ];
     toggles.forEach(([id, key]) => {
       const el = document.getElementById(id);
@@ -187,7 +186,6 @@
                 ['rcp-show-sku', 'showSku', 'SKU'],
                 ['rcp-show-cashier', 'showCashier', 'Cashier'],
                 ['rcp-show-terminal', 'showTerminal', 'Terminal'],
-                ['rcp-show-loyalty', 'showLoyalty', 'Loyalty points'],
               ]
                 .map(
                   ([id, , label]) => `
@@ -270,7 +268,6 @@
       ['rcp-show-sku', 'showSku'],
       ['rcp-show-cashier', 'showCashier'],
       ['rcp-show-terminal', 'showTerminal'],
-      ['rcp-show-loyalty', 'showLoyalty'],
     ];
     toggles.forEach(([id, key]) => {
       document.getElementById(id)?.addEventListener('change', (e) => patch({ [key]: e.target.checked }));

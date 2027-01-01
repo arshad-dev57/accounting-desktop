@@ -773,6 +773,8 @@ function addDailyClosing(snapshot = {}) {
 }
 
 module.exports = {
+  getEstimateLayout: name => readJson(name, {}),
+  saveEstimateLayout: (name, value) => writeJson(name, value),
   readPartyStatements: () => readJson('party-statements.json', {}),
   savePartyStatements: data => writeJson('party-statements.json', data),
   initialize,

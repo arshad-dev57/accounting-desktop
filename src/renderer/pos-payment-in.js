@@ -285,30 +285,177 @@ function bindPaymentRegister(outgoing) {
     else drawCustomers();
   }
 
+  function receiptDocument(row) {
+    const title = titleLabel + ' receipt';
+    let company = { name: custCompanyName(), logo: '', phone: '', email: '', address: '' };
+    try {
+      const tpl = window.PosReceipt?.loadReceiptTemplate?.() || {};
+      const resolved = window.PosReceipt?.resolveReceiptCompany?.(
+        typeof companyProfile !== 'undefined' ? companyProfile : null, tpl
+      );
+      if (resolved && typeof resolved === 'object') company = { ...company, ...resolved };
+    } catch (_) { /* ignore */ }
+    const accent = outgoing ? '#C0392B' : '#0F6E63';
+    const accentSoft = outgoing ? '#FAEDEB' : '#E8F4F2';
+    const statusText = outgoing ? 'PAID' : 'RECEIVED';
+    const contact = [company.phone, company.email].filter(Boolean).join('  ·  ');
+    const words = window.PosSalesLayout?.amountWords?.(money(row.amount)) || '';
+    const logoHtml = company.logo
+      ? `<img src="${custEsc(company.logo)}" alt="" style="width:34px;height:34px;object-fit:contain;"/>`
+      : `<span style="font-size:18px;font-weight:800;color:#146bb5;">${custEsc((company.name || 'B')[0].toUpperCase())}</span>`;
+    const initial = (row.partyName || 'P').trim()[0].toUpperCase();
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${custEsc(title)}</title>
+      <style>
+        *{box-sizing:border-box;margin:0;}
+        body{font-family:Arial,Helvetica,sans-serif;color:#1D2B36;width:480px;max-width:100%;margin:0 auto;background:#fff;font-size:12px;}
+        @page{size:480px auto;margin:0;}
+        .band{background:#1D2B36;color:#fff;display:flex;align-items:center;gap:12px;padding:16px 26px;}
+        .band .logo{width:44px;height:44px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none;}
+        .band .name{flex:1;font-size:15.5px;font-weight:800;letter-spacing:.4px;}
+        .band .doc{font-size:10.5px;font-weight:800;letter-spacing:1.4px;color:#B9C7D2;}
+        .band .sub{font-size:9px;color:#B9C7D2;margin-top:2px;}
+        .title-row{display:flex;align-items:flex-start;justify-content:space-between;padding:18px 26px 0;}
+        .title-row h1{font-size:20px;color:#1D2B36;}
+        .title-row .meta{font-size:10.5px;color:#5B6B78;margin-top:3px;}
+        .badge{background:${accent};color:#fff;font-size:9px;font-weight:800;letter-spacing:1.2px;padding:4px 12px;border-radius:20px;margin-top:4px;}
+        .party{display:flex;align-items:center;gap:10px;margin:16px 26px 0;padding:10px 14px;background:#F4F7FA;border-radius:8px;}
+        .party .avatar{width:30px;height:30px;border-radius:50%;background:#fff;border:1px solid #DDE5EC;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#146bb5;flex:none;}
+        .party small{display:block;font-size:7.5px;letter-spacing:.8px;font-weight:800;color:#5B6B78;}
+        .party b{font-size:13px;}
+        .grid{display:flex;margin:12px 26px 0;border:1px solid #DDE5EC;border-radius:8px;padding:10px 14px;}
+        .grid>div{flex:1;}
+        .grid small{display:block;font-size:7.5px;letter-spacing:.8px;font-weight:800;color:#5B6B78;margin-bottom:2px;}
+        .grid b{font-size:11px;}
+        .amount{margin:12px 26px 0;border:1.2px solid ${accent};border-radius:8px;overflow:hidden;}
+        .amount .top{display:flex;align-items:center;justify-content:space-between;background:${accentSoft};padding:12px 14px;}
+        .amount small{font-size:8.5px;letter-spacing:1px;font-weight:800;color:${accent};}
+        .amount .val{font-size:19px;font-weight:800;color:${accent};}
+        .amount .words{padding:8px 14px;font-size:9.5px;color:#5B6B78;}
+        .note{padding:10px 26px 0;font-size:10px;}
+        .note small{font-size:7.5px;letter-spacing:.8px;font-weight:800;color:#5B6B78;margin-right:8px;}
+        .foot{display:flex;align-items:flex-end;justify-content:space-between;padding:26px 26px 10px;font-size:9.5px;color:#5B6B78;}
+        .foot .via{text-align:right;font-size:7px;letter-spacing:.8px;font-weight:800;}
+        .foot .via b{display:block;font-size:10px;letter-spacing:0;color:#146bb5;margin-top:2px;}
+        .bar{height:6px;background:${accent};}
+      </style></head><body>
+        <div class="band">
+          <div class="logo">${logoHtml}</div>
+          <div class="name"><div>${custEsc(company.name || 'Store')}</div>${contact ? `<div class="sub">${custEsc(contact)}</div>` : ''}</div>
+          <div class="doc">${outgoing ? 'PAYMENT VOUCHER' : 'PAYMENT RECEIPT'}</div>
+        </div>
+        <div class="title-row">
+          <div><h1>${outgoing ? 'Payment Out' : 'Payment In'}</h1>
+            <div class="meta">Voucher ${custEsc(reference(row))} &nbsp;·&nbsp; ${custEsc(displayDate(paymentDate(row)))}</div></div>
+          <div class="badge">${statusText}</div>
+        </div>
+        <div class="party">
+          <div class="avatar">${custEsc(initial)}</div>
+          <div><small>${outgoing ? 'PAID TO' : 'RECEIVED FROM'}</small><b>${custEsc(row.partyName || partyLabel)}</b></div>
+        </div>
+        <div class="grid">
+          <div><small>REFERENCE</small><b>${custEsc(reference(row))}</b></div>
+          <div><small>PAYMENT METHOD</small><b>${custEsc(row.paymentMethod || '—')}</b></div>
+          <div><small>DATE</small><b>${custEsc(displayDate(paymentDate(row)))}</b></div>
+        </div>
+        <div class="amount">
+          <div class="top"><small>${outgoing ? 'AMOUNT PAID' : 'AMOUNT RECEIVED'}</small><span class="val">${pkr(row.amount)}</span></div>
+          ${words ? `<div class="words">IN WORDS &nbsp;·&nbsp; ${custEsc(words)}</div>` : ''}
+        </div>
+        ${row.description ? `<div class="note"><small>NOTE</small>${custEsc(row.description)}</div>` : ''}
+        <div class="foot">
+          <div>${outgoing ? 'Payment recorded successfully.' : 'Thank you for your payment.'}</div>
+          <div class="via">SENT VIA<b>BisonsTechs</b></div>
+        </div>
+        <div class="bar"></div>
+      </body></html>`;
+  }
+
+  let docSettingsPromise = null;
+  async function documentSettings() {
+    if (!docSettingsPromise) {
+      docSettingsPromise = Promise.resolve(api.pos.getDocumentSettings?.())
+        .then(result => result?.success && result.data && typeof result.data === 'object' ? result.data : {})
+        .catch(() => ({}));
+    }
+    return docSettingsPromise;
+  }
+
+  // Text caption shared with the receipt image. Template comes from
+  // Settings → WhatsApp → Payment receipt message (pos_documents), with
+  // {amount} {party} {business} placeholders; a default is used when empty.
+  async function receiptMessage(row) {
+    const settings = await documentSettings();
+    const template = String(settings.paymentReceiptMessage || '').trim()
+      || (outgoing
+        ? 'Payment paid {amount} to {party} — {business}'
+        : 'Payment received {amount} from {party} — {business}');
+    return Object.entries({
+      '{amount}': pkr(row.amount),
+      '{party}': String(row.partyName || partyLabel),
+      '{business}': custCompanyName(),
+    }).reduce((text,[key,value]) => text.split(key).join(value), template);
+  }
+
   async function outputPdf(action,row) {
     try {
       const title = row ? titleLabel + ' receipt' : titleLabel + ' register';
-      const details = row ? `
-        <h2>${custEsc(row.partyName || partyLabel)}</h2>
-        <p>Reference ${custEsc(reference(row))} · ${displayDate(paymentDate(row))}</p>
-        <p><b>${amountLabel} ${pkr(row.amount)}</b> · ${custEsc(row.paymentMethod || '—')}</p>
-        ${row.description ? '<p>' + custEsc(row.description) + '</p>' : ''}` : `
+      const details = row ? null : `
         <p>${from.value || to.value ? (from.value ? displayDate(from.value) : 'Start') + ' to ' + (to.value ? displayDate(to.value) : 'Latest') : 'All dates'} · ${custEsc(get('total').textContent)}</p>
         <table><thead><tr><th>Date</th><th>Reference</th><th>${partyLabel}</th><th>Method</th><th>${amountLabel}</th></tr></thead>
         <tbody>${visible.map(payment => `<tr><td>${displayDate(paymentDate(payment))}</td><td>${custEsc(reference(payment))}</td>
           <td>${custEsc(payment.partyName)}</td><td>${custEsc(payment.paymentMethod)}</td><td class="num">${pkr(payment.amount)}</td></tr>`).join('')}</tbody></table>`;
-      const html = customerDocumentHtml(title,`<h1>${custEsc(custCompanyName())}</h1><p>${title}</p>${details}`);
+      const html = row ? receiptDocument(row)
+        : customerDocumentHtml(title,`<h1>${custEsc(custCompanyName())}</h1><p>${title}</p>${details}`);
       let phone = '';
       if (action.startsWith('whatsapp') && row?.partyId) {
         const result = await api.pos.paymentParties({kind:outgoing ? 'supplier' : 'customer',partyId:row.partyId});
         phone = result?.data?.[0]?.phone || '';
       }
-      const result = await api.print.a4Html(html,'A4',action,row ? 'Receipt-' + reference(row) : prefix,1,phone);
+      const caption = action === 'whatsapp-image' && row ? await receiptMessage(row) : '';
+      const result = await api.print.a4Html(html,'A4',action,row ? 'Receipt-' + reference(row) : prefix,1,phone,caption);
       if (!result.ok && !/cancel/i.test(result.error || '')) throw Error(result.error || 'Could not prepare PDF');
       if (result.saved) setRegisterStatus('PDF saved.');
     } catch (error) {
       setRegisterStatus(error.message);
     }
+  }
+
+  // Receipt preview shown right after a payment is recorded. Actions mirror
+  // the register row menu: print, save PDF, WhatsApp image (with the settings
+  // message as caption) and WhatsApp PDF.
+  let receiptOverlay = null;
+  function closeReceiptDialog() {
+    receiptOverlay?.remove();
+    receiptOverlay = null;
+  }
+  function showReceiptDialog(row) {
+    closeReceiptDialog();
+    receiptOverlay = document.createElement('div');
+    receiptOverlay.className = 'pay-receipt-overlay';
+    receiptOverlay.innerHTML = `
+      <div class="pay-receipt-card" role="dialog" aria-modal="true" aria-label="${titleLabel} receipt">
+        <header><h3>${titleLabel} receipt</h3>
+          <button type="button" class="cust-close" data-close aria-label="Close receipt">✕</button></header>
+        <iframe class="pay-receipt-frame" title="Receipt preview" sandbox=""></iframe>
+        <footer>
+          <button type="button" class="payment-in-secondary" data-act="print">Print</button>
+          <button type="button" class="payment-in-secondary" data-act="save">Save PDF</button>
+          <button type="button" class="payment-in-secondary" data-act="whatsapp">WhatsApp PDF</button>
+          <button type="button" class="payment-in-secondary" data-act="whatsapp-image" data-whatsapp-action>WhatsApp image</button>
+          <button type="button" class="payment-in-primary" data-close>Done</button>
+        </footer>
+      </div>`;
+    receiptOverlay.querySelector('.pay-receipt-frame').srcdoc = receiptDocument(row);
+    receiptOverlay.addEventListener('click', event => {
+      if (event.target === receiptOverlay || event.target.closest('[data-close]')) {
+        closeReceiptDialog();
+        return;
+      }
+      const button = event.target.closest('[data-act]');
+      if (button) void outputPdf(button.dataset.act, row);
+    });
+    document.body.appendChild(receiptOverlay);
+    window.PosWhatsApp?.applyVisibility?.();
   }
 
   function exportCsv() {
@@ -372,6 +519,15 @@ function bindPaymentRegister(outgoing) {
           : await api.pos.recordSupplierPayment({...entry,supplierId:customer.id,clientId:paymentRequest.id})
         : await api.customers.postEntry({...entry,customerId:customer.id,action:'PAYMENT',clientId:paymentRequest.id});
       if (!result?.success) throw Error(result?.message || 'Could not record payment');
+      const receiptRow = {
+        partyName: customer.name,
+        partyId: customer.id,
+        amount: entry.amount,
+        paymentMethod: entry.method,
+        description: entry.note,
+        date: entry.paymentDate,
+        clientId: paymentRequest.id,
+      };
       paymentRequest = null;
       if (!outgoing) customer.balances = result.data;
       if (keepOpen) {
@@ -382,6 +538,7 @@ function bindPaymentRegister(outgoing) {
         dialog.hidden = true;
         showToast('Payment recorded.','success');
       }
+      showReceiptDialog(receiptRow);
       void loadHistory();
     } catch (error) {
       status.textContent = error.message;

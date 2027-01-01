@@ -9,6 +9,9 @@
     { page: 'pos-dashboard', label: 'Dashboard', cashierDefault: true },
     { page: 'pos-sell', label: 'New Sale', cashierDefault: true },
     { page: 'pos-sales', label: 'Sales', cashierDefault: true },
+    { page: 'pos-estimates', label: 'Quotations / Estimates', cashierDefault: true },
+    { page: 'pos-sales-orders', label: 'Sales Orders', cashierDefault: true },
+    { page: 'pos-delivery-notes', label: 'Delivery Notes', cashierDefault: true },
     { page: 'pos-returns', label: 'Returns', cashierDefault: true },
     { page: 'pos-held', label: 'Held', cashierDefault: true },
     { page: 'pos-customers', label: 'Customers', cashierDefault: true },
@@ -40,6 +43,9 @@
     'payment-out': 'pos-accounts',
     'suppliers': 'pos-suppliers',
     'sales': 'pos-sales',
+    'estimates': 'pos-estimates',
+    'sales-orders': 'pos-sales-orders',
+    'delivery-notes': 'pos-delivery-notes',
     'purchases': 'pos-purchases',
     'price-list': 'pos-price-list',
     'categories': 'pos-categories',
@@ -89,7 +95,12 @@
         out.add('pos-dashboard');
         out.add('pos-price-list');
       }
-      if (page === 'pos-sales') out.add('pos-price-list');
+      if (page === 'pos-sales') {
+        out.add('pos-price-list');
+        out.add('pos-estimates');
+        out.add('pos-sales-orders');
+        out.add('pos-delivery-notes');
+      }
       if (page === 'pos-management') out.add('pos-admin');
     }
     return out;

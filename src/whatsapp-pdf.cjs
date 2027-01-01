@@ -16,7 +16,7 @@ ipcMain.on('invoice-file:action',(event,action)=>{
     new ShareMenu({filePaths:[file.path]}).popup({window:file.win});
 });
 
-async function shareInvoiceFile(parent,bytes,filename,phone) {
+async function shareInvoiceFile(parent,bytes,filename,phone,text) {
   const dir=await fs.mkdtemp(path.join(app.getPath('temp'),'invoice-pdf-'));
   const file=path.join(dir,filename);
   const cleanup=()=>fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
@@ -47,7 +47,12 @@ async function shareInvoiceFile(parent,bytes,filename,phone) {
     await win.loadFile(path.join(__dirname,'renderer','invoice-file.html'),{query:{filename}});
     let digits=String(phone || '').replace(/\D/g,'').replace(/^00/,'');
     if (/^0\d{9,10}$/.test(digits)) digits='92'+digits.slice(1);
-    const url='https://web.whatsapp.com/'+(/^[1-9]\d{6,14}$/.test(digits)?'send?phone='+digits:'');
+    const hasPhone=/^[1-9]\d{6,14}$/.test(digits);
+    let url='https://web.whatsapp.com/'+(hasPhone?'send?phone='+digits:'');
+    if (text) {
+      const encoded=encodeURIComponent(String(text));
+      url=hasPhone?url+'&text='+encoded:'https://wa.me/?text='+encoded;
+    }
     await shell.openExternal(url);
     win.show();
     return {ok:true};

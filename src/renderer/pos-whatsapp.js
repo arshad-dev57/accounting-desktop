@@ -55,6 +55,7 @@
     if (global.posSettings && typeof global.posSettings === 'object') {
       global.posSettings.enableWhatsApp = next.enableWhatsApp;
     }
+    try { global.pushPosSettings?.({ enableWhatsApp: next.enableWhatsApp }); } catch (_) { /* ignore */ }
     fillSettingsForm();
     toast(next.enableWhatsApp ? 'WhatsApp ON' : 'WhatsApp OFF', 'success');
   }
@@ -133,9 +134,48 @@
       || 'Bisonstechs POS';
   }
 
+  // ─── Payment receipt message (company setting, saved on the server) ───
+  function receiptMessageStatus(text) {
+    const el = document.getElementById('receipt-message-status');
+    if (el) el.textContent = text || '';
+  }
+
+  async function fillReceiptMessage() {
+    const field = document.getElementById('receipt-message-text');
+    if (!field || !global.api?.pos?.getDocumentSettings) return;
+    try {
+      const result = await global.api.pos.getDocumentSettings();
+      if (result?.success) {
+        field.value = String(result.data?.paymentReceiptMessage || '');
+        receiptMessageStatus('');
+      } else {
+        receiptMessageStatus(result?.message || 'Could not load saved message');
+      }
+    } catch (err) {
+      receiptMessageStatus(err?.message || 'Could not load saved message');
+    }
+  }
+
+  async function saveReceiptMessage() {
+    const field = document.getElementById('receipt-message-text');
+    if (!field || !global.api?.pos?.saveDocumentSettings) return;
+    receiptMessageStatus('Saving…');
+    try {
+      const result = await global.api.pos.saveDocumentSettings({
+        settings: { paymentReceiptMessage: field.value.trim() },
+      });
+      receiptMessageStatus(result?.success ? 'Saved' : (result?.message || 'Could not save'));
+      if (result?.success) toast('Receipt message saved', 'success');
+    } catch (err) {
+      receiptMessageStatus(err?.message || 'Could not save');
+    }
+  }
+
   function bind() {
     document.getElementById('settings-enable-whatsapp')?.addEventListener('change', saveSettings);
     document.getElementById('btn-save-whatsapp-settings')?.addEventListener('click', saveSettings);
+    document.getElementById('btn-save-receipt-message')?.addEventListener('click', saveReceiptMessage);
+    fillReceiptMessage();
     document.getElementById('whatsapp-share-close')?.addEventListener('click', closeModal);
     document.getElementById('whatsapp-share-cancel')?.addEventListener('click', closeModal);
     document.getElementById('whatsapp-share-send')?.addEventListener('click', () => { void sendCurrent(); });

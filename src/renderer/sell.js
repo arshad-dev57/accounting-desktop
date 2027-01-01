@@ -428,6 +428,15 @@ function setupSettingsNav() {
   const nav = document.getElementById('settings-nav');
   if (!nav || nav.dataset.bound === '1') return;
   nav.dataset.bound = '1';
+  document.getElementById('btn-pull-company-settings')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = 'Pulling…';
+    await pullCompanySettings({ quiet: false });
+    btn.disabled = false;
+    btn.textContent = label;
+  });
   nav.querySelectorAll('.settings-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       showSettingsSection(btn.getAttribute('data-settings-section'));
@@ -494,12 +503,96 @@ function saveLocalSettings() {
   localStorage.setItem('pos_settings', JSON.stringify(posSettings));
   fillPrintModeSettingsForm();
   renderSalesLayoutPreview(selectedSalesLayout());
+  pushCompanySettings(
+    { autoPrintOnSale: posSettings.autoPrintOnSale, reportPaperSize: posSettings.reportPaperSize },
+    { salePrintMode: posSettings.salePrintMode }
+  );
   showToast(
     salePrintMode() === 'report'
       ? 'Print settings saved · ' + posSettings.reportPaperSize + ' report'
       : 'Print settings saved · sales print on the thermal receipt printer',
     'success'
   );
+}
+
+// ─── Company settings sync (API + local cache) ───────────────────────────────
+// Settings are shared per company through the server. Saves write locally and
+// push to the API; pulls fetch the cloud copy and merge it into pos_settings.
+
+const SYNCED_DOC_KEYS = [
+  'reportPaperSize', 'enableWhatsApp', 'autoPrintOnSale', 'enableBarcodeScanner',
+  'enablePaymentTerminal', 'enableAutoSync', 'loyaltyEnabled',
+  'saleEntryMode', 'postSalePrintFlow',
+];
+const PULLED_DOC_KEYS = [...SYNCED_DOC_KEYS, 'allowNegativeStock'];
+
+function pushCompanySettings(patch, { salePrintMode: mode } = {}) {
+  if (!api?.pos?.saveDocumentSettings) return;
+  const settings = {};
+  for (const key of SYNCED_DOC_KEYS) {
+    if (Object.hasOwn(patch, key)) settings[key] = patch[key];
+  }
+  if (typeof patch.allowNegativeStock === 'boolean') {
+    api.pos.saveDocumentSettings({ field: 'allowNegativeStock', value: patch.allowNegativeStock }).then((res) => {
+      if (res && res.success === false) {
+        showToast(res.message || 'Settings saved locally · cloud update failed', 'error');
+      }
+    }).catch(() => {});
+  }
+  if (Object.keys(settings).length) {
+    api.pos.saveDocumentSettings({ settings }).then((res) => {
+      if (res && res.success === false) {
+        showToast(res.message || 'Settings saved locally · cloud update failed', 'error');
+      }
+    }).catch(() => {});
+  }
+  if (mode != null && api.pos.savePrintSettings) {
+    api.pos.savePrintSettings({ salePrintMode: mode }).then((res) => {
+      if (res && res.success === false) {
+        showToast(res.message || 'Print mode saved locally · cloud update failed', 'error');
+      }
+    }).catch(() => {});
+  }
+}
+window.pushPosSettings = pushCompanySettings;
+
+async function pullCompanySettings({ quiet = false } = {}) {
+  try {
+    const [docRes, printRes] = await Promise.all([
+      api.pos.getDocumentSettings?.() ?? Promise.resolve(null),
+      api.pos.getPrintSettings?.() ?? Promise.resolve(null),
+    ]);
+    if (!docRes?.success) {
+      if (!quiet) showToast(docRes?.message || 'Could not pull settings — check connection', 'error');
+      return false;
+    }
+    const data = docRes.data || {};
+    for (const key of PULLED_DOC_KEYS) {
+      if (data[key] !== undefined) posSettings[key] = data[key];
+    }
+    if (typeof data.loyaltyRule?.enabled === 'boolean') {
+      posSettings.loyaltyEnabled = data.loyaltyRule.enabled;
+    }
+    const mode = printRes?.data?.salePrintMode;
+    if (mode === 'receipt' || mode === 'report') posSettings.salePrintMode = mode;
+    localStorage.setItem('pos_settings', JSON.stringify(posSettings));
+    fillPrintModeSettingsForm();
+    fillAutoSyncSettingsForm();
+    fillStockSettingsForm();
+    fillSalesLayoutSettingsForm();
+    try { window.PosWhatsApp?.fillSettingsForm?.(); } catch (_) { /* ignore */ }
+    void syncReceiptSettingsFromWeb({ quiet: true });
+    void loadInvoiceSerialSettings();
+    if (isRestaurantPos) void loadRestaurantTokenSettings();
+    document.querySelectorAll('iframe.doc-frame').forEach((f) => {
+      try { f.contentWindow?.__estConfigRefresh?.(); } catch (_) { /* cross-frame safe-guard */ }
+    });
+    if (!quiet) showToast('Company settings pulled from cloud', 'success');
+    return true;
+  } catch (err) {
+    if (!quiet) showToast('Could not pull settings — check connection', 'error');
+    return false;
+  }
 }
 
 function allowsNegativeStock() {
@@ -612,6 +705,7 @@ function saveStockSettings() {
   const toggle = document.getElementById('settings-allow-negative-stock');
   posSettings.allowNegativeStock = !!toggle?.checked;
   localStorage.setItem('pos_settings', JSON.stringify(posSettings));
+  pushCompanySettings({ allowNegativeStock: posSettings.allowNegativeStock });
   fillStockSettingsForm();
   try { renderProducts(); } catch (_) { /* sell grid may not be mounted yet */ }
   showToast(
@@ -1321,6 +1415,7 @@ async function boot() {
   window.__bootSteps.push('getCurrentShift done: ' + res.success + ' ' + res.data?.status);
   currentCashier = activeShift.cashier || {};
   currentTerminal = activeShift.terminal || {};
+  void pullCompanySettings({ quiet: true });
   selectedLocation = currentTerminal.location || {};
   window.__bootSteps.push('shift context ready');
 
@@ -1838,6 +1933,14 @@ function applyNavPermissions(user) {
     const tab = btn.getAttribute('data-tab');
     btn.classList.toggle('perm-hidden', !perms.canViewTab(tab, user));
   });
+  const pillGate = [
+    ['open-estimates', 'pos-estimates'],
+    ['open-sales-orders', 'pos-sales-orders'],
+    ['open-delivery-notes', 'pos-delivery-notes'],
+  ];
+  for (const [id, page] of pillGate) {
+    document.getElementById(id)?.classList.toggle('perm-hidden', !perms.canViewPage(page, user));
+  }
   // If the active tab just became hidden, land on the first allowed tab.
   const active = document.querySelector('.tab-btn.active[data-tab]');
   if (active && active.classList.contains('perm-hidden')) {
@@ -1869,6 +1972,18 @@ function setupTabs() {
           panel.classList.add('active');
         }
       });
+
+      // Embedded order-document pages: lazy-load the frame once, then refresh
+      // its register list whenever the tab is re-opened.
+      const docFrame = document.querySelector(`#tab-${targetTab} iframe.doc-frame`);
+      if (docFrame) {
+        if (docFrame.dataset.src) {
+          docFrame.src = docFrame.dataset.src;
+          delete docFrame.dataset.src;
+        } else {
+          docFrame.contentWindow?.__estListRefresh?.();
+        }
+      }
 
       if (targetTab === 'reports') { try { loadReportsTab(); } catch (e) { console.warn('loadReportsTab not defined', e); } }
       if (targetTab === 'sales') { try { loadSalesRegister(); } catch (e) { console.warn('loadSalesRegister not defined', e); } }
@@ -2230,6 +2345,7 @@ function saveAutoSyncSettings() {
   const toggle = document.getElementById('settings-enable-auto-sync');
   posSettings.enableAutoSync = !!toggle?.checked;
   localStorage.setItem('pos_settings', JSON.stringify(posSettings));
+  pushCompanySettings({ enableAutoSync: posSettings.enableAutoSync });
   startAutoPushScheduler();
   showToast(posSettings.enableAutoSync ? 'Auto sync ON' : 'Auto sync OFF', 'success');
 }
@@ -3404,6 +3520,7 @@ function commitProductQtyToCart(p, rawQty, mode = 'add', editLine = null) {
       loosePiece:p.loosePiece,productUnitId:p.productUnitId || null,trackInventory:p.trackInventory,itemType:p.itemType,
       productId: p.id,
       productName: p.name,
+      description: p.description || '',
       sku: p.sku || '',
       quantity: qty,
       unitPrice,
@@ -3966,9 +4083,6 @@ async function refreshCustomerCreditInfo() {
     customerCreditInfo = res.data;
     const info = res.data;
     const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-    const pts = money(info.loyaltyPoints);
-    const ptsValue = window.PosLoyalty ? window.PosLoyalty.pointsValue(pts) : 0;
-    setText('cc-points', ptsValue ? `${pts} (${pkr(ptsValue)})` : String(pts));
     setText('cc-store-credit', pkr(info.storeCredit));
     setText('cc-owed', pkr(info.outstandingBalance));
     setText('cc-avail', info.availableCredit == null ? 'No limit' : pkr(info.availableCredit));
@@ -4470,6 +4584,7 @@ async function submitCompleteSale() {
     items: cart.map(i => ({
       productId: i.isCustom ? null : i.productId,
       productName: i.productName,
+      notes: i.description || i.lineNotes || i.notes || null,
       sku: i.sku,
       quantity: i.quantity,
       unitName: i.unitName || 'Pcs',
@@ -8867,3 +8982,20 @@ function initExpiryPanel() {
 bindPosBin('sales-bin', 'sales', loadSalesRegister);
 
 bindPosBin('items-bin', 'items', afterProductChange);
+
+const openDocumentTab = tab => () =>
+  document.querySelector(`.tab-btn[data-tab="${tab}"]`)?.click();
+document.getElementById('open-estimates')?.addEventListener('click', openDocumentTab('estimates'));
+document.getElementById('open-sales-orders')?.addEventListener('click', openDocumentTab('sales-orders'));
+document.getElementById('open-delivery-notes')?.addEventListener('click', openDocumentTab('delivery-notes'));
+document.getElementById('estimate-settings')?.addEventListener('click', () => {
+  openDocumentTab('estimates')();
+  const frame = document.querySelector('#tab-estimates iframe.doc-frame');
+  if (!frame) return;
+  let tries = 30;
+  const open = () => {
+    if (frame.contentWindow?.__estOpenSettings) frame.contentWindow.__estOpenSettings();
+    else if (tries-- > 0) setTimeout(open, 150);
+  };
+  open();
+});

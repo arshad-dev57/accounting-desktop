@@ -275,7 +275,9 @@
     const rows = items.map((item,index)=>{
       const amount = lineAmount(item);
       const count = lineQty(item);
-      return '<tr><td>'+(index+1)+'</td><td><b>'+esc(item.productName || item.name)+'</b></td><td>'+count+
+      const desc=item.description || item.notes;
+      return '<tr><td>'+(index+1)+'</td><td><b>'+esc(item.productName || item.name)+'</b>'+
+        (desc?'<div style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(desc)+'</div>':'')+'</td><td>'+count+
         '</td><td>'+esc(item.unitName || item.salesUnit || 'Pcs')+'</td><td>'+money(linePrice(item))+
         '</td><td>'+(count ? amount/count : 0).toFixed(2)+'</td><td>'+money(amount)+'</td></tr>';
     }).join('');
@@ -293,9 +295,7 @@
       (saleDiscount(sale)?row('Discount',-saleDiscount(sale)):'')+(saleTax(sale)?row('Tax',saleTax(sale)):'')+
       Object.entries(charges).filter(([,v])=>num(v)).map(([k,v])=>row(k.charAt(0).toUpperCase()+k.slice(1),v)).join('')+
       '<tbody class="sum">'+row('Total',total)+'</tbody>'+row(sale.isPurchase?'Paid':'Received',received + (details.cashChange ? change : 0))+
-      (change?row('Change',change):'')+row(sale.isPurchase?'Payable':'Balance',due)+(sale.isPurchase?'':row('Previous Balance',previous)+row('Current Balance',previous+due)+
-      row('Earned Points',details.earnedPoints ?? sale.loyaltyEarned ?? sale.loyaltyPoints,true)+
-      row('Available Points',details.availablePoints,true))+'</table></div></div>'+
+      (change?row('Change',change):'')+row(sale.isPurchase?'Payable':'Balance',due)+(sale.isPurchase?'':row('Previous Balance',previous)+row('Current Balance',previous+due))+'</table></div></div>'+
       (sale.notes?'<p class="notes">Note: '+esc(sale.notes)+'</p>':'')+'</section>';
   }
 

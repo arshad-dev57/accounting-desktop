@@ -243,6 +243,22 @@ function saveReceiptSettings(token, body) {
   return request(token, 'PUT', '/api/pos/receipt-settings', body);
 }
 
+function getDocumentSettings(token) {
+  return request(token, 'GET', '/api/pos/document-settings');
+}
+
+function saveDocumentSettings(token, body) {
+  return request(token, 'PUT', '/api/pos/document-settings', body);
+}
+
+function getPrintSettings(token) {
+  return request(token, 'GET', '/api/pos/print-settings');
+}
+
+function savePrintSettings(token, body) {
+  return request(token, 'PUT', '/api/pos/print-settings', body);
+}
+
 
 // ─── Categories (Warehouse) ──────────────────────────────────────────────────
 function getCategories(token, paramsString = '') {
@@ -610,7 +626,24 @@ function getWarehouseSupplier(token, id) {
   return request(token, 'GET', `/api/warehouse/supplier/${encodeURIComponent(id)}`);
 }
 
+const ESTIMATE_BASES={estimate:'/api/pos/estimates',salesOrder:'/api/pos/sales-orders',deliveryNote:'/api/pos/delivery-notes'};
+
+function estimateRequest(token, action, args) {
+  const base=ESTIMATE_BASES[args.kind] || ESTIMATE_BASES.estimate;
+  const payload={...args}; delete payload.kind;
+  switch(action) {
+    case 'config': return request(token,'GET',base+'/config');
+    case 'list': return request(token,'GET',base+'?'+new URLSearchParams({status:payload.status||'all',...(payload.before?{before:payload.before}:{})}));
+    case 'catalog': return request(token,'GET',base+'/catalog?'+new URLSearchParams({kind:payload.picker||'',q:payload.q||''}));
+    case 'detail': return request(token,'GET',base+'/'+encodeURIComponent(payload.id));
+    case 'create': return request(token,'POST',base,payload);
+    case 'update': return request(token,'PUT',base+'/'+encodeURIComponent(payload.id),payload);
+    case 'convert': return request(token,'POST',base+'/'+encodeURIComponent(payload.id)+'/convert',{paymentMethod:payload.paymentMethod});
+    default: throw Error('Unknown estimate action.');
+  }
+}
 module.exports = {
+  estimateRequest,
   listPurchases,
   createPurchase: (token,body) => request(token,'POST','/api/pos/purchases',body),
   payPurchase: (token,body) => request(token,'POST','/api/pos/purchase-payments',body),
@@ -626,6 +659,7 @@ module.exports = {
   resumeShift,
   recordCashFlow,
   searchProducts,
+  recentSalePrices:(token,id,limit)=>request(token,'GET',`/api/pos/items/${encodeURIComponent(id)}/sale-prices${limit?`?limit=${encodeURIComponent(limit)}`:''}`),
   byBarcode,
   completeSale,
   holdSale,
@@ -679,6 +713,10 @@ module.exports = {
   convertToInvoice,
   getAuditLogs,
   saveReceiptSettings,
+  getDocumentSettings,
+  saveDocumentSettings,
+  getPrintSettings,
+  savePrintSettings,
   // Bulk-fetch helpers
   fetchAllProducts,
   fetchAllCategories,

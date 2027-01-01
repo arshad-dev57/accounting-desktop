@@ -78,14 +78,14 @@ async function renderReportImage(html, size) {
   }
 }
 
-async function outputReport(event, { html, pageSize, action = 'print', name = 'Invoice', copies, phone }) {
+async function outputReport(event, { html, pageSize, action = 'print', name = 'Invoice', copies, phone, text }) {
   if (!html) return { ok: false, error: 'Empty report' };
   try {
     const parent = BrowserWindow.fromWebContents(event.sender);
     if (action === 'whatsapp-image') {
       const png = await renderReportImage(html, pageSize);
       const filename = String(name).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0,100) + '.png';
-      return await require('./whatsapp-pdf.cjs').shareInvoiceFile(parent, png, filename, phone);
+      return await require('./whatsapp-pdf.cjs').shareInvoiceFile(parent, png, filename, phone, text);
     }
     const bytes = await renderReport(html, pageSize, action, parent, [2,3].includes(copies) ? copies : 1);
     if (action === 'print') return { ok: true };

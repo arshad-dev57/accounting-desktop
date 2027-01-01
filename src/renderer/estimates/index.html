@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: https:; base-uri 'none'; form-action 'none'">
+<title>Estimates</title><link rel="stylesheet" href="estimate.css"></head>
+<body><main><header><div><small id="section">SALES</small><h1 id="heading">Estimates</h1></div><nav id="actions"></nav></header>
+<p id="notice" role="status" hidden></p>
+<section id="list" hidden><article><div class="heading"><select id="status"><option value="all">All</option><option value="open">Open</option><option value="closed">Converted / closed</option></select></div><div id="rows"></div><button id="more" hidden>Load more</button></article></section>
+<section id="editor" hidden><form id="estimateForm" class="doc-form" autocomplete="off">
+<div class="ie-party">
+  <div class="ie-party-left">
+    <label class="ie-lab">Customer</label>
+    <button type="button" id="customer">Choose customer</button>
+    <div class="fields ie-bill"><label>Billing name<input id="billingName" maxlength="200" placeholder="Customer name"></label><label>Billing number<input id="billingNumber" maxlength="60" placeholder="Phone"></label></div>
+  </div>
+  <div class="ie-meta">
+    <div><span>Date</span><b><input id="date" type="date" required></b></div>
+    <div><span id="validLabel">Valid until</span><b><input id="valid" type="date" required></b></div>
+    <div><span>Reference</span><b><input id="reference" maxlength="200"></b></div>
+  </div>
+</div>
+<article id="transport" hidden class="ie-delivery-box"><h4>Transport &amp; delivery</h4><div class="ie-delivery-grid"><label>Transport name<input id="transportName" maxlength="500"></label><label>Rider<input id="rider" maxlength="500"></label><label>Delivery location<input id="location" maxlength="500"></label></div></article>
+<table class="ie-table"><thead><tr><th>#</th><th>Item</th><th>Qty</th><th>Unit</th><th>Price/unit</th><th>Disc %</th><th>Tax %</th><th>Amount</th><th></th></tr></thead><tbody id="items"></tbody>
+<tfoot><tr><td></td><td><button type="button" id="add">＋ Add item</button><button type="button" id="custom">Custom item</button></td><td colspan="5"></td><td>TOTAL</td><td id="grandTotal"></td></tr></tfoot></table>
+<div class="ie-bottom"><section>
+  <label>Notes<textarea id="notes" maxlength="4000" placeholder="Note on the document"></textarea></label>
+  <label>Terms and conditions<textarea id="terms" maxlength="4000"></textarea></label>
+</section><section class="ie-costs">
+  <label>Discount (Rs)<input id="discount" type="number" step=".01" min="0" value="0"></label>
+  <label>Shipping (Rs)<input id="shipping" type="number" step=".01" min="0" value="0"></label>
+  <label>Packaging (Rs)<input id="packaging" type="number" step=".01" min="0" value="0"></label>
+  <label>Adjustment (+/−)<input id="adjustment" type="number" step=".01" value="0"></label>
+  <strong id="amounts"></strong>
+</section></div>
+<div class="doc-footer"><output id="docTotal"></output><button class="primary" type="submit" id="submit">Save</button></div></form></section>
+<section id="detail" hidden><div id="paper"></div><article id="conversion"><h2>Convert to sale invoice</h2><label>Payment<select id="payment"><option value="">Choose how this invoice will be paid</option><option>Cash</option><option>Card</option><option value="Credit">On account (unpaid)</option></select></label><button id="convert" class="primary">Create sale invoice</button></article></section>
+<section id="settings" hidden><form id="settingsForm"><article><h2>Document layout</h2><div id="designs"></div></article>
+<article><h2>Business details</h2><div class="fields"><label>Business name<input id="firm" placeholder="Use company name" maxlength="150"></label><label>Phone or email<input id="contact" placeholder="Use company contact" maxlength="200"></label><label>Business address<input id="address" placeholder="Use company address" maxlength="300"></label><label>Tax registration<input id="registration" placeholder="Use company registration" maxlength="100"></label></div>
+<label>Business logo</label><div class="heading"><img id="logoPreview" alt="Selected logo" hidden><button type="button" id="upload">Choose logo</button><button type="button" id="removeLogo">Use company logo</button></div>
+<label>Default terms<textarea id="defaultTerms" maxlength="4000"></textarea></label></article><article><h2>Show on estimate</h2><div id="switches" class="fields"></div></article><button type="submit" class="primary">Save on this device</button></form></section></main>
+<dialog id="picker"><div class="heading"><h2 id="pickerTitle"></h2><button id="dismiss">Close</button></div><input id="query" type="search" placeholder="Search"><div id="options"></div></dialog>
+<script src="estimate.js"></script></body></html>

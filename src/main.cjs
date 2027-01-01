@@ -2274,6 +2274,17 @@ function registerIpc() {
     });
   }
 
+  require('./estimate-window.cjs')({getParent:()=>mainWindow, requireAuth, currentUserId, posApi, localDb,
+    isEmbedded: wc => wc === appView?.webContents,
+    focusSale: (id) => {
+      const safe = String(id).replace(/["\\]/g, '');
+      appView?.webContents.executeJavaScript(
+        `document.querySelector('.tab-btn[data-tab="sales"]')?.click();` +
+        `if (window.openSaleDetail) openSaleDetail("${safe}")`
+      ).catch(() => {});
+      mainWindow?.focus();
+    }});
+
   ipcMain.handle('pos:completeSale', async (_event, payload) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
@@ -3543,6 +3554,66 @@ function registerIpc() {
     }
   });
 
+  handle('pos:getDocumentSettings', async () => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      const live = await posApi.getDocumentSettings(auth.session.accessToken);
+      if (live?.success) return { success: true, data: live.data || {} };
+      return { success: false, message: live?.message || 'Could not load document settings', data: null };
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not load document settings', data: null };
+    }
+  });
+
+  handle('pos:saveDocumentSettings', async (_event, body) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    const settings = body && typeof body === 'object' ? body.settings : null;
+    const hasField = typeof body?.field === 'string' && body.field.trim() && Object.hasOwn(body, 'value');
+    if (!hasField && (!settings || typeof settings !== 'object' || Array.isArray(settings) || !Object.keys(settings).length)) {
+      return { success: false, message: 'Invalid settings payload.' };
+    }
+    try {
+      const live = await posApi.saveDocumentSettings(
+        auth.session.accessToken,
+        hasField ? { field: body.field.trim(), value: body.value } : { settings }
+      );
+      if (live?.success) return { success: true, data: live.data || {} };
+      return { success: false, message: live?.message || 'Could not save document settings' };
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not save document settings' };
+    }
+  });
+
+  handle('pos:getPrintSettings', async () => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    try {
+      const live = await posApi.getPrintSettings(auth.session.accessToken);
+      if (live?.success) return { success: true, data: live.data || {} };
+      return { success: false, message: live?.message || 'Could not load print settings', data: null };
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not load print settings', data: null };
+    }
+  });
+
+  handle('pos:savePrintSettings', async (_event, body) => {
+    const auth = requireAuth();
+    if (!auth.ok) return auth.result;
+    const mode = body?.salePrintMode;
+    if (!['receipt', 'report'].includes(mode)) {
+      return { success: false, message: 'Invalid print settings payload.' };
+    }
+    try {
+      const live = await posApi.savePrintSettings(auth.session.accessToken, { salePrintMode: mode });
+      if (live?.success) return { success: true, data: live.data || {} };
+      return { success: false, message: live?.message || 'Could not save print settings' };
+    } catch (err) {
+      return { success: false, message: err.message || 'Could not save print settings' };
+    }
+  });
+
   handle('pos:getSalesPrintLayout', async () => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;
@@ -3847,6 +3918,10 @@ function registerIpc() {
     } catch (err) { return { success: false, message: err.message }; }
   });
 
+  ipcMain.handle('pos:recentSalePrices',async (_,id,limit)=>{
+    const auth=requireAuth();
+    return auth.ok ? posApi.recentSalePrices(auth.session.accessToken,id,limit) : auth.result;
+  });
   ipcMain.handle('pos:getSale', async (_event, id) => {
     const auth = requireAuth();
     if (!auth.ok) return auth.result;

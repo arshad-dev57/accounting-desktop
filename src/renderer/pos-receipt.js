@@ -279,7 +279,7 @@
       if (discPct) sub += '  Disc ' + discPct + '%';
       if (taxPct) sub += '  Tax ' + taxPct + '%';
       itemsTable += '<div style="margin:8px 0;"><div style="font-weight:700;text-transform:uppercase;">' + esc(it.productName || it.name || 'Item') + '</div>' +
-        skuLine +
+        (it.description || it.notes ? '<div style="white-space:pre-wrap">'+esc(it.description || it.notes)+'</div>' : '') + skuLine +
         '<table style="width:100%;border-collapse:collapse;font-size:12px;font-weight:400;"><tbody><tr>' +
         '<td style="padding-top:2px;text-align:left;">' + esc(sub) + '</td>' +
         '<td style="padding-top:2px;text-align:center;width:56px;">' + esc(qtyLabel) + '</td>' +
@@ -316,7 +316,6 @@
       pay += row(payments.length ? 'Amount paid' : 'Paid', money(paidAmt));
       if (changeAmt > 0) pay += row('Change due', money(changeAmt));
     }
-    if (tpl.showLoyalty && Number(s.loyaltyPoints) > 0) pay += row('Loyalty points earned', String(s.loyaltyPoints));
     if (s.notes) pay += dash + '<div style="font-size:11px;"><span style="font-weight:700;">Notes: </span>' + esc(s.notes) + '</div>';
 
     var lower = '';

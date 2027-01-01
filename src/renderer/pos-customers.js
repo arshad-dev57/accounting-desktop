@@ -1,6 +1,6 @@
 /* global window, document, localStorage, api, pkr, money, showToast, escapeHtmlAttr, selectCustomer, OpticalProfile */
-/* Customers tab: customer accounts with loyalty points, store credit and
-   on-account (receivable) balances, plus the loyalty program settings.
+/* Customers tab: customer accounts with store credit and
+   on-account (receivable) balances.
    Balances live in the local customer_ledger (main process); this file only
    renders them and posts entries. Loaded after sell.js and reuses its helpers. */
 
@@ -24,9 +24,9 @@
   function get() {
     try {
       var stored = JSON.parse(localStorage.getItem(KEY) || '{}');
-      return Object.assign(defaults(), stored);
+      return Object.assign(defaults(), stored, { enabled: false });
     } catch (e) {
-      return defaults();
+      var d = defaults(); d.enabled = false; return d;
     }
   }
 
@@ -163,14 +163,11 @@ function renderCustomerKpis() {
   if (!el) return;
   const rows = custState.rows;
   const sum = (fn) => rows.reduce((n, r) => n + fn(r), 0);
-  const points = sum((r) => Math.max(0, money(r.balances?.points)));
   const credit = sum((r) => Math.max(0, money(r.balances?.storeCredit)));
   const owed = sum((r) => Math.max(0, money(r.balances?.accountBalance)));
   const owing = rows.filter((r) => money(r.balances?.accountBalance) > 0.009).length;
-  const loyalty = window.PosLoyalty.get();
   el.innerHTML = `
     <div class="kpi"><span>Matching customers</span><b>${custState.total}</b></div>
-    <div class="kpi"><span>Points on this page</span><b>${Math.round(points).toLocaleString()}</b><small>${loyalty.enabled ? `liability ${pkr(window.PosLoyalty.pointsValue(points))}` : 'program off'}</small></div>
     <div class="kpi"><span>Store credit on this page</span><b>${pkr(credit)}</b></div>
     <div class="kpi"><span>Receivables on this page</span><b>${pkr(owed)}</b><small>${owing} customer(s) owe</small></div>`;
 }
@@ -187,14 +184,12 @@ function filteredCustomers() {
     const b = r.balances || {};
     if (custState.filter === 'owes') return money(b.accountBalance) > 0.009;
     if (custState.filter === 'credit') return money(b.storeCredit) > 0.009;
-    if (custState.filter === 'points') return money(b.points) > 0;
     return true;
   });
   const by = {
     name: (a, b) => String(a.name || '').localeCompare(String(b.name || '')),
     spent: (a, b) => money(b.stats?.totalSpent) - money(a.stats?.totalSpent),
     owed: (a, b) => money(b.balances?.accountBalance) - money(a.balances?.accountBalance),
-    points: (a, b) => money(b.balances?.points) - money(a.balances?.points),
     recent: (a, b) => new Date(b.stats?.lastVisit || 0) - new Date(a.stats?.lastVisit || 0),
   }[custState.sort];
   if (by) rows = rows.slice().sort(by);
@@ -272,13 +267,12 @@ function renderCustomerDetail({ keepTransactions = false } = {}) {
   };
   const b = acc.balances;
   const s = acc.stats;
-  const loyalty = window.PosLoyalty.get();
   const limit = money(c.creditLimit);
   const owed = money(b.accountBalance);
   const available = limit > 0 ? limit - owed : null;
   const tab = custState.detailTab;
 
-  const ledgerRows = acc.ledger.map((e) => {
+  const ledgerRows = acc.ledger.filter((e) => e.kind !== 'POINTS').map((e) => {
     const label = LEDGER_LABELS[`${e.kind}:${e.type}`] || `${e.kind} ${e.type}`;
     const value = e.kind === 'POINTS'
       ? `${e.points > 0 ? '+' : ''}${Math.round(e.points).toLocaleString()} pts`
@@ -297,7 +291,6 @@ function renderCustomerDetail({ keepTransactions = false } = {}) {
       <td><button type="button" class="party-text-button" title="Edit invoice">${custEsc(sale.invoiceNumber)}</button><small>${custEsc(sale.payments.map((p) => p.paymentMethod).join(', '))}</small></td>
       <td class="num">${sale.itemsCount}</td>
       <td class="num">${pkr(sale.grandTotal)}</td>
-      <td class="num">${sale.loyaltyEarned ? `+${sale.loyaltyEarned}` : '—'}</td>
     </tr>`).join('');
 
   const returnRows = acc.returns.map((r) => `<tr>
@@ -312,11 +305,6 @@ function renderCustomerDetail({ keepTransactions = false } = {}) {
   const contactBits = [c.phone, c.email, c.customerNumber].filter(Boolean).map(custEsc);
   const accountBlock = `
     <div class="cust-balances">
-      <div class="cust-bal ${loyalty.enabled ? '' : 'muted'}">
-        <span>Loyalty points</span>
-        <b>${Math.round(money(b.points)).toLocaleString()}</b>
-        <small>${loyalty.enabled ? `worth ${pkr(window.PosLoyalty.pointsValue(b.points))}` : 'program is off'}</small>
-      </div>
       <div class="cust-bal">
         <span>Store credit</span>
         <b>${pkr(b.storeCredit)}</b>
@@ -333,7 +321,6 @@ function renderCustomerDetail({ keepTransactions = false } = {}) {
       <button type="button" class="btn-nav-action ghost" id="cust-btn-payment" ${owed > 0.009 ? '' : 'disabled'}>Receive payment</button>
       <button type="button" class="btn-nav-action ghost" id="cust-btn-adjust">Adjust balance</button>
       <button type="button" class="btn-nav-action ghost" id="cust-btn-credit">Issue store credit</button>
-      <button type="button" class="btn-nav-action ghost" id="cust-btn-points">Adjust points</button>
       <button type="button" class="btn-nav-action ghost" id="cust-btn-statement">View ledger</button>
     </div>
     <p class="cust-hint">This terminal's activity only. The customer ledger includes imported and cloud transactions.</p>
@@ -351,7 +338,7 @@ function renderCustomerDetail({ keepTransactions = false } = {}) {
     <div class="cust-subpanel">
       ${tab === 'activity' ? `<table class="cust-table compact"><thead><tr><th>Date</th><th>Entry</th><th>Reference</th><th class="num">Change</th></tr></thead>
         <tbody>${ledgerRows || '<tr><td colspan="4" class="cust-empty">No account activity yet.</td></tr>'}</tbody></table>` : ''}
-      ${tab === 'sales' ? `<table class="cust-table compact"><thead><tr><th>Date</th><th>Invoice</th><th class="num">Items</th><th class="num">Total</th><th class="num">Points</th></tr></thead>
+      ${tab === 'sales' ? `<table class="cust-table compact"><thead><tr><th>Date</th><th>Invoice</th><th class="num">Items</th><th class="num">Total</th></tr></thead>
         <tbody>${salesRows || '<tr><td colspan="5" class="cust-empty">No purchases on this terminal yet.</td></tr>'}</tbody></table>` : ''}
       ${tab === 'returns' ? `<table class="cust-table compact"><thead><tr><th>Date</th><th>Invoice</th><th>Refund method</th><th class="num">Amount</th></tr></thead>
         <tbody>${returnRows || '<tr><td colspan="4" class="cust-empty">No returns.</td></tr>'}</tbody></table>` : ''}
@@ -417,7 +404,6 @@ function renderCustomerDetail({ keepTransactions = false } = {}) {
   document.getElementById('cust-btn-payment')?.addEventListener('click', () => window.openPaymentIn(c.id));
   document.getElementById('cust-btn-adjust')?.addEventListener('click', () => openLedgerForm('ADJUST'));
   document.getElementById('cust-btn-credit')?.addEventListener('click', () => openLedgerForm('CREDIT'));
-  document.getElementById('cust-btn-points')?.addEventListener('click', () => openLedgerForm('POINTS'));
   document.getElementById('cust-btn-statement')?.addEventListener('click', () => window.openPartyLedger('customer', c.id, refresh,c));
 }
 
@@ -592,16 +578,8 @@ function openLedgerForm(kind) {
         <label class="span2">Reason<input id="lf-note" placeholder="e.g. Goodwill for late delivery" /></label>
       </div>`;
   } else {
-    title = 'Adjust loyalty points';
-    body = `
-      <p class="cust-hint">Current balance: <b>${Math.round(money(b.points))} points</b>. Every adjustment is kept in the account history.</p>
-      <div class="cust-form-grid">
-        <label>Action
-          <select id="lf-action"><option value="ADD">Add points</option><option value="REMOVE">Remove points</option></select>
-        </label>
-        <label>Points<input id="lf-points" type="number" min="0" step="1" /></label>
-        <label class="span2">Reason *<input id="lf-note" placeholder="e.g. Birthday bonus" /></label>
-      </div>`;
+    title = '';
+    body = '';
   }
   custModal({
     title,
@@ -622,8 +600,7 @@ function openLedgerForm(kind) {
           ? { action: 'CREDIT_ISSUE', amount, note }
           : { action: 'CREDIT_ADJUST', amount: -amount, note };
       } else {
-        const pts = Math.floor(Number(q('#lf-points').value) || 0);
-        entry = { action: 'POINTS_ADJUST', points: q('#lf-action').value === 'ADD' ? pts : -pts, note };
+        return '';
       }
       const res = await api.customers.postEntry({ ...entry, customerId: c.id });
       if (!res?.success) return res?.message || 'Could not save';
@@ -632,49 +609,6 @@ function openLedgerForm(kind) {
       return '';
     },
   });
-}
-
-function openLoyaltySettings() {
-  const s = window.PosLoyalty.get();
-  custModal({
-    title: 'Loyalty program',
-    confirmLabel: 'Save program',
-    body: `
-      <label class="cust-switch"><input type="checkbox" id="ls-enabled" ${s.enabled ? 'checked' : ''} /> Loyalty program is active</label>
-      <div class="cust-form-grid">
-        <label>Points earned<input id="ls-earn" type="number" min="0" step="1" value="${s.earnPoints}" /></label>
-        <label>…for every (amount spent)<input id="ls-per" type="number" min="1" step="1" value="${s.earnPerAmount}" /></label>
-        <label>Value of 1 point when redeemed<input id="ls-value" type="number" min="0" step="0.01" value="${s.pointValue}" /></label>
-        <label>Minimum points to redeem<input id="ls-min" type="number" min="0" step="1" value="${s.minRedeemPoints}" /></label>
-        <label>Max share of a bill paid with points (%)<input id="ls-max" type="number" min="0" max="100" step="1" value="${s.maxRedeemPercent}" /></label>
-      </div>
-      <p class="cust-hint" id="ls-preview"></p>`,
-    onConfirm: async (root) => {
-      const q = (sel) => root.querySelector(sel);
-      window.PosLoyalty.save({
-        enabled: q('#ls-enabled').checked,
-        earnPoints: q('#ls-earn').value,
-        earnPerAmount: q('#ls-per').value,
-        pointValue: q('#ls-value').value,
-        minRedeemPoints: q('#ls-min').value,
-        maxRedeemPercent: q('#ls-max').value,
-      });
-      showToast('Loyalty program saved', 'success');
-      renderCustomerKpis();
-      renderCustomerDetail();
-      return '';
-    },
-  });
-  const preview = () => {
-    const earn = Number(document.getElementById('ls-earn').value) || 0;
-    const per = Number(document.getElementById('ls-per').value) || 1;
-    const value = Number(document.getElementById('ls-value').value) || 0;
-    const back = per > 0 ? (earn * value / per) * 100 : 0;
-    document.getElementById('ls-preview').innerHTML =
-      `A ${pkr(1000)} purchase earns <b>${Math.floor(1000 / per) * earn} points</b> worth ${pkr(Math.floor(1000 / per) * earn * value)} — customers get about <b>${back.toFixed(2)}%</b> back.`;
-  };
-  ['ls-earn', 'ls-per', 'ls-value'].forEach((id) => document.getElementById(id)?.addEventListener('input', preview));
-  preview();
 }
 
 // ─── Printing ─────────────────────────────────────────────────────────────────
@@ -740,7 +674,6 @@ function customerDocumentHtml(title, inner) {
         !document.querySelector('dialog[open], :popover-open')) closeCustomerDetail();
   });
   document.getElementById('cust-btn-new')?.addEventListener('click', () => openCustomerForm(null));
-  document.getElementById('cust-btn-loyalty')?.addEventListener('click', openLoyaltySettings);
   document.getElementById('cust-btn-refresh')?.addEventListener('click', loadCustomersTab);
   document.querySelector('.tab-btn[data-tab="customers"]')?.addEventListener('click', () => {
     if (opticalCustomersMode() && custState.selectedId) closeCustomerDetail();

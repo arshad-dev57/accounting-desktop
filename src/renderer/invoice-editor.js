@@ -308,6 +308,39 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false,onS
     const tokens = norm(query).split(/\s+/).filter(Boolean);
     return !tokens.length || tokens.every(t => hay.includes(t) || flat.includes(t));
   };
+  // "Last sale prices" — opens a modal page with every recorded sale price
+  // for the item (newest first); picking one fills the row's rate.
+  async function openPriceHistory(p, rateInput) {
+    const hist = document.createElement('dialog');
+    hist.className='ie-price-history';
+    hist.innerHTML=`<header><div><h3>Sale price history</h3><small>${escapeHtmlAttr(p.name)}</small></div>
+      <button type="button" class="ie-link" aria-label="Close price history">✕</button></header>
+      <div class="ie-price-rows"><p class="ie-price-muted">Loading…</p></div>`;
+    dlg.append(hist);
+    hist.querySelector('.ie-link').onclick=()=>hist.close();
+    hist.onclose=()=>hist.remove();
+    hist.onclick=e=>{if(e.target===hist)hist.close();};
+    hist.showModal();
+    const body=hist.querySelector('.ie-price-rows');
+    try {
+      const res=await api.pos.recentSalePrices(p.id,200);
+      if(!hist.open) return;
+      if(!res?.success) throw Error(res?.message || 'Could not load prices.');
+      body.replaceChildren();
+      if(!res.data.length){body.innerHTML='<p class="ie-price-muted">No recorded sales for this item yet.</p>';return;}
+      for(const v of res.data){
+        const row=document.createElement('button');
+        row.type='button'; row.className='ie-price-row';
+        row.innerHTML=`<span><b>Invoice #${escapeHtmlAttr(v.invoice)}</b><small>${new Date(v.date).toLocaleDateString('en-GB')}</small></span>
+          <b>${srMoney(v.price)}${v.unit?' / '+escapeHtmlAttr(v.unit):''}</b>`;
+        row.onclick=()=>{rateInput.value=v.price;rateInput.dispatchEvent(new Event('input',{bubbles:true}));hist.close();};
+        body.append(row);
+      }
+    } catch(e) {
+      if(hist.open) body.innerHTML='<p class="ie-price-muted">'+escapeHtmlAttr(e.message||'Unable to load.')+'</p>';
+    }
+  }
+
   function addRow(old) {
     const tr = $('tbody').insertRow();
     tr.innerHTML=`<td><button class="ie-link" type="button" title="Remove row">×</button></td>
@@ -315,8 +348,11 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false,onS
       <td>${field('qty',old?.quantity,0.001,0.001)}</td><td><select aria-label="Unit"><option>NONE</option></select></td>
       <td>${field('rate',old?.unitPrice,0,'any')}</td><td>${field('off',old?.discountPct ?? old?.discount,0,'any')}</td><td></td>`;
     const [name,qty,rate,off]=tr.querySelectorAll('input');
+    const desc=document.createElement('textarea');
+    desc.placeholder='Item description'; desc.rows=2; desc.setAttribute('aria-label','Item description');
+    if (!purchase) name.parentElement.append(desc);
     const unit=tr.querySelector('select');
-    const row={tr,name,qty,rate,off,unit};
+    const row={tr,name,qty,rate,off,unit,desc};
     off.max=100;
     lines.push(row);
     function selectProduct(p,prior) {
@@ -330,7 +366,16 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false,onS
       unit.value=prior?.unitName || (purchase ? u.stockUnit : u.salesUnit);
       if (purchase) { qty.min=1; qty.step=1; }
       name.value=prior?.productName || p?.name || prior?.name || '';
+      desc.value=prior ? (prior.description ?? prior.notes ?? '') : (p?.description || '');
       row.product=p;
+      tr.querySelector('.price-history-link')?.remove();
+      if (!purchase && p?.id) {
+        const link=document.createElement('button');
+        link.type='button'; link.className='price-history-link';
+        link.textContent='🕘 Last sale prices';
+        rate.parentElement.append(link);
+        link.onclick=()=>openPriceHistory(p,rate);
+      }
       row.original=prior;
       row.units=units;
       row.uom=u;
@@ -373,7 +418,7 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false,onS
     if (old) selectProduct(catalog.find(p=>p.id===old.productId),old);
     suggest(name,q=>catalog.filter(p=>smartMatch([p.name,p.sku,p.barcode,p.productCode,p.categoryName,p.subcategoryName],q)),
       p=>[p.name,p.sku,srMoney(p.sellingPrice ?? p.price ?? 0)+' / '+resolveUom(p).salesUnit].filter(Boolean).join(' · '),
-      p=>selectProduct(p),()=>{row.units=null;unit.replaceChildren(new Option('NONE'));qty.value=rate.value=off.value='';});
+      p=>selectProduct(p),()=>{row.units=null;tr.querySelector('.price-history-link')?.remove();desc.value='';unit.replaceChildren(new Option('NONE'));qty.value=rate.value=off.value='';});
     tr.querySelector('button').onclick=()=>{
       dirty=true; lines.splice(lines.indexOf(row),1); tr.remove();
       if (!lines.length) addRow();
@@ -414,6 +459,7 @@ async function openInvoiceEditor(sale = null,restriction = '',viewOnly=false,onS
       subtotal+=amount;count+=baseQty;quantity+=num(qty);
       items.push({
         productId:prior ? prior.productId : p.id, productName:prior?.productName || p?.name,sku:prior?.sku || p?.sku,
+        ...(!purchase && {notes:row.desc.value.trim()}),
         quantity:num(qty),unitPrice:num(rate),discountPct:num(off),unitName:unit.value,
         stockUnitName:prior?.stockUnitName || uom.stockUnit,conversionFactor:factor,salesConversionFactor:factor,
         productUnitId:prior?.unitName===unit.value ? prior.productUnitId : row.productUnitId || null,

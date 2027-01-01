@@ -1144,7 +1144,6 @@ function rptCashiersReport(agg) {
 }
 
 function rptCustomersReport(agg, data) {
-  const loyalty = window.PosLoyalty ? window.PosLoyalty.get() : { enabled: false };
   const names = new Map((data.customers || []).map((c) => [c.id, c]));
   const spend = new Map();
   agg.sales.forEach((s) => {
@@ -1160,8 +1159,6 @@ function rptCustomersReport(agg, data) {
 
   const ledger = data.ledger || [];
   const sumWhere = (fn, field) => ledger.filter(fn).reduce((n, e) => n + (Number(e[field]) || 0), 0);
-  const ptsEarned = sumWhere((e) => e.kind === 'POINTS' && e.type === 'EARN', 'points');
-  const ptsRedeemed = -sumWhere((e) => e.kind === 'POINTS' && e.type === 'REDEEM', 'points');
   const creditIssued = sumWhere((e) => e.kind === 'CREDIT' && e.amount > 0 && e.type !== 'OPENING', 'amount');
   const creditUsed = -sumWhere((e) => e.kind === 'CREDIT' && e.type === 'REDEEM', 'amount');
   const charged = sumWhere((e) => e.kind === 'ACCOUNT' && e.type === 'CHARGE', 'amount');
@@ -1172,25 +1169,22 @@ function rptCustomersReport(agg, data) {
     .filter(([, b]) => money(b.accountBalance) > 0.009)
     .map(([id, b]) => ({ id, name: names.get(id)?.name || id, phone: names.get(id)?.phone || '', owed: money(b.accountBalance) }))
     .sort((a, b) => b.owed - a.owed);
-  const pointsOutstanding = Object.values(bal).reduce((n, b) => n + Math.max(0, money(b.points)), 0);
   const creditOutstanding = Object.values(bal).reduce((n, b) => n + Math.max(0, money(b.storeCredit)), 0);
   const receivables = owing.reduce((n, r) => n + r.owed, 0);
   const namedShare = agg.count ? (named.reduce((n, r) => n + r.count, 0) / agg.count) * 100 : 0;
 
   rptState.csv = [
     ['Customer', 'Visits', 'Spent'], ...top.map((r) => [r.name, r.count, r.total]),
-    [], ['Loyalty & balances', 'Value'],
-    ['Points earned (period)', ptsEarned], ['Points redeemed (period)', ptsRedeemed],
+    [], ['Balances', 'Value'],
     ['Store credit issued (period)', creditIssued], ['Store credit used (period)', creditUsed],
     ['Sold on account (period)', charged], ['Account payments (period)', paid],
-    ['Points outstanding (now)', pointsOutstanding], ['Store credit outstanding (now)', creditOutstanding], ['Receivables (now)', receivables],
+    ['Store credit outstanding (now)', creditOutstanding], ['Receivables (now)', receivables],
     [], ['Customer owing', 'Phone', 'Balance due'], ...owing.map((r) => [r.name, r.phone, r.owed]),
   ];
 
   return `
     <div class="mod-kpis">
       ${rptKpi('Identified sales', `${namedShare.toFixed(0)}%`, '<small>of transactions had a customer</small>')}
-      ${rptKpi('Points earned / redeemed', `${Math.round(ptsEarned)} / ${Math.round(ptsRedeemed)}`, loyalty.enabled ? `<small>redeemed worth ${pkr(window.PosLoyalty.pointsValue(ptsRedeemed))}</small>` : '<small>program off</small>')}
       ${rptKpi('Store credit issued / used', `${pkr(creditIssued)} / ${pkr(creditUsed)}`)}
       ${rptKpi('On account sold / paid', `${pkr(charged)} / ${pkr(paid)}`)}
     </div>

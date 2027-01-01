@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self';"
+      content="default-src 'none'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; frame-src 'self';"
     />
     <title>POS Dashboard — Bisonstechs</title>
     <script src="./sell-mode-init.js"></script>
@@ -1130,8 +1130,18 @@
         box-sizing: border-box;
       }
       #tab-products.view-panel.active,
-      #tab-sales.view-panel.active {
+      #tab-sales.view-panel.active,
+      #tab-estimates.view-panel.active,
+      #tab-sales-orders.view-panel.active,
+      #tab-delivery-notes.view-panel.active {
         overflow: hidden;
+      }
+      .doc-frame {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        background: #f2f5f7;
       }
       #prod-panel-content {
         height: 100%;
@@ -2732,6 +2742,15 @@
           <button class="tab-btn" data-tab="sales">
             <span>Sales</span>
           </button>
+          <button class="tab-btn" data-tab="estimates">
+            <span>Estimates</span>
+          </button>
+          <button class="tab-btn" data-tab="sales-orders">
+            <span>Sales orders</span>
+          </button>
+          <button class="tab-btn" data-tab="delivery-notes">
+            <span>Delivery notes</span>
+          </button>
           <button class="tab-btn" data-tab="purchases"><span>Purchases</span></button>
           <button class="tab-btn" data-tab="price-list">
             <span>Prices</span>
@@ -2823,7 +2842,6 @@
                   <!-- Credit info card -->
                   <div class="cust-credit-panel" id="cust-credit-info-card">
                     <div class="cust-credit-grid">
-                      <div>Points: <b id="cc-points">0</b></div>
                       <div>Store credit: <b id="cc-store-credit">PKR 0.00</b></div>
                       <div>Balance due: <b id="cc-owed">PKR 0.00</b></div>
                       <div>Credit available: <b id="cc-avail">—</b></div>
@@ -2978,7 +2996,6 @@
                 </div>
                 <div class="mod-head-actions">
                   <button class="btn-nav-action ghost" id="cust-btn-refresh" type="button">↻ Refresh</button>
-                  <button class="btn-nav-action ghost" id="cust-btn-loyalty" type="button">Loyalty program</button>
                   <button class="btn-nav-action" id="cust-btn-new" type="button">+ New customer</button>
                 </div>
               </div>
@@ -2996,13 +3013,11 @@
                         <button type="button" class="chip active" data-filter="all">All</button>
                         <button type="button" class="chip" data-filter="owes">Owes money</button>
                         <button type="button" class="chip" data-filter="credit">Has store credit</button>
-                        <button type="button" class="chip" data-filter="points">Has points</button>
                       </div>
                       <select id="cust-sort" class="mod-select" aria-label="Sort customers">
                         <option value="name">Sort: Name</option>
                         <option value="spent">Sort: Total spent</option>
                         <option value="owed">Sort: Balance due</option>
-                        <option value="points">Sort: Points</option>
                         <option value="recent">Sort: Last visit</option>
                       </select>
                     </details>
@@ -3163,7 +3178,7 @@
                   <option value="payments">Sales by payment type</option>
                   <option value="time">Sales by time</option>
                   <option value="cashiers">Cashiers</option>
-                  <option value="customers">Customers &amp; loyalty</option>
+                  <option value="customers">Customers</option>
                   <option value="returns">Returns &amp; refunds</option>
                   <option value="shift">Shift (X-report)</option>
                 </select>
@@ -3206,6 +3221,9 @@
               <div class="sr-bar">
                 <label><span data-icon="search"></span><input id="sales-search" placeholder="Search Transactions" type="search"></label>
                 <button class="sr-pill blue" data-go="customers" title="Customers" aria-label="Customers">＋</button>
+                <button type="button" id="open-estimates" class="sr-pill">Estimates</button>
+                <button type="button" id="open-sales-orders" class="sr-pill">Sales orders</button>
+                <button type="button" id="open-delivery-notes" class="sr-pill">Delivery notes</button>
                 <button type="button" id="sales-bin" class="sr-pill">Bin</button>
                 <button id="btn-sales-refresh" title="Refresh sales" data-icon="refresh"></button>
               </div>
@@ -3254,6 +3272,17 @@
                 </footer>
               </section>
             </div>
+          </div>
+
+          <!-- ─── ORDER DOCUMENTS (embedded pages) ────────────── -->
+          <div class="view-panel" id="tab-estimates">
+            <iframe class="doc-frame" title="Estimates" data-src="estimates/index.html?kind=estimate"></iframe>
+          </div>
+          <div class="view-panel" id="tab-sales-orders">
+            <iframe class="doc-frame" title="Sales orders" data-src="estimates/index.html?kind=salesOrder"></iframe>
+          </div>
+          <div class="view-panel" id="tab-delivery-notes">
+            <iframe class="doc-frame" title="Delivery notes" data-src="estimates/index.html?kind=deliveryNote"></iframe>
           </div>
 
           <div class="view-panel" id="tab-purchases">
@@ -3438,9 +3467,12 @@
 
           <div class="view-panel" id="tab-settings">
             <div class="panel-content">
-              <div class="panel-header" style="margin-bottom:16px;">
-                <h2 style="margin:0;">POS settings</h2>
-                <p class="settings-muted" style="margin:6px 0 0;"></p>
+              <div class="panel-header" style="margin-bottom:16px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+                <div>
+                  <h2 style="margin:0;">POS settings</h2>
+                  <p class="settings-muted" style="margin:6px 0 0;">Saved settings sync to the cloud per company.</p>
+                </div>
+                <button type="button" class="btn-add-custom" id="btn-pull-company-settings" style="white-space:nowrap;">⟳ Pull cloud settings</button>
               </div>
 
               <div class="settings-page">
@@ -3789,6 +3821,7 @@
                     <div class="settings-section-head">
                       <h3>Reports</h3>
                     </div>
+                    <div class="settings-card"><h3>Document layout</h3><p>Choose a design, business logo and details shown on estimates, sales orders and delivery notes.</p><button type="button" class="btn-add-custom" id="estimate-settings">Document layout settings</button></div>
                     <div class="settings-card" id="sales-layout-settings-card">
                       <div class="settings-card-head">
                         <h3>Sales report format</h3>
@@ -3873,6 +3906,23 @@
                       </div>
                       <p class="settings-muted" id="whatsapp-settings-status" style="margin:0;font-size:12px;"></p>
                     </div>
+                    <div class="settings-card" id="receipt-message-card">
+                      <div class="settings-card-head">
+                        <h3>Payment receipt message</h3>
+                        <span class="settings-tag">Company</span>
+                      </div>
+                      <p class="settings-muted" style="margin:0;font-size:12px;">
+                        Sent as the caption when a payment receipt is shared as an image.
+                        Placeholders: <code>{amount}</code> <code>{party}</code> <code>{business}</code>
+                      </p>
+                      <textarea id="receipt-message-text" rows="3" maxlength="1000"
+                        style="width:100%;margin:10px 0;resize:vertical;"
+                        placeholder="e.g. Payment received {amount} from {party} — {business}"></textarea>
+                      <div class="settings-actions" style="margin-top:0;margin-bottom:8px;">
+                        <button class="btn-add-custom" id="btn-save-receipt-message" type="button">Save message</button>
+                      </div>
+                      <p class="settings-muted" id="receipt-message-status" style="margin:0;font-size:12px;"></p>
+                    </div>
                   </section>
 
                   <!-- ── Backup ── -->
@@ -3894,7 +3944,7 @@
                         <b>This backup includes:</b>
                         <ul style="margin:8px 0 0;padding-left:18px;">
                           <li>Products · stock · categories · subcategories</li>
-                          <li>Customers · suppliers (directory) · customer ledger / loyalty balances</li>
+                          <li>Customers · suppliers (directory) · customer ledger</li>
                           <li>Sales · returns · held sales · shifts</li>
                           <li>Accounts ledger · day closing</li>
                           <li>Receipt template options · invoice serial · restaurant token settings</li>

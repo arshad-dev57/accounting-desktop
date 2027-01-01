@@ -37,6 +37,8 @@ const ALLOWED_CHANNELS = new Set([
   'pos:resumeShift',
   'pos:closeShift',
   'pos:searchProducts',
+  'pos:openEstimates',
+  'estimate:call',
   'pos:completeSale',
   'pos:enterShift',
   'pos:enterSell',
@@ -90,6 +92,10 @@ const ALLOWED_CHANNELS = new Set([
   'pos:getNextCustomerNumber',
   'pos:getCustomerCreditInfo',
   'pos:getReceiptSettings',
+  'pos:getDocumentSettings',
+  'pos:saveDocumentSettings',
+  'pos:getPrintSettings',
+  'pos:savePrintSettings',
   'pos:getSalesPrintLayout',
   'pos:saveSalesPrintLayout',
   'pos:getInvoiceSerial',
@@ -113,6 +119,7 @@ const ALLOWED_CHANNELS = new Set([
   'pos:reopenShift',
   'pos:listSales',
   'pos:getSale',
+  'pos:recentSalePrices',
   'pos:updateSale',
   'pos:voidSale',
   'pos:deleteSale',
@@ -283,6 +290,7 @@ contextBridge.exposeInMainWorld('bisonDesktop', {
           ? query
           : { query, locationId }
       ),
+    openEstimates: (settings, kind) => invoke('pos:openEstimates',{settingsPage:settings,kind}),
     completeSale: (payload) => invoke('pos:completeSale', payload),
     enterShift: () => invoke('pos:enterShift'),
     enterSell: () => invoke('pos:enterSell'),
@@ -339,6 +347,10 @@ contextBridge.exposeInMainWorld('bisonDesktop', {
     getNextCustomerNumber: () => invoke('pos:getNextCustomerNumber'),
     getCustomerCreditInfo: (customerId) => invoke('pos:getCustomerCreditInfo', customerId),
     getReceiptSettings: () => invoke('pos:getReceiptSettings'),
+    getDocumentSettings: () => invoke('pos:getDocumentSettings'),
+    saveDocumentSettings: (body) => invoke('pos:saveDocumentSettings', body),
+    getPrintSettings: () => invoke('pos:getPrintSettings'),
+    savePrintSettings: (body) => invoke('pos:savePrintSettings', body),
     getSalesPrintLayout: () => invoke('pos:getSalesPrintLayout'),
     saveSalesPrintLayout: (layout) => invoke('pos:saveSalesPrintLayout', layout),
     getInvoiceSerial: () => invoke('pos:getInvoiceSerial'),
@@ -363,6 +375,7 @@ contextBridge.exposeInMainWorld('bisonDesktop', {
     reopenShift: (id) => invoke('pos:reopenShift', id),
     listSales: (paramsString) => invoke('pos:listSales', paramsString),
     getSale: (id) => invoke('pos:getSale', id),
+    recentSalePrices:(id,limit)=>invoke('pos:recentSalePrices',id,limit),
     updateSale: (id, body) => invoke('pos:updateSale', { id, body }),
     voidSale: (id, body) => invoke('pos:voidSale', { id, body }),
     deleteSale: (id) => invoke('pos:deleteSale', id),
@@ -470,6 +483,12 @@ contextBridge.exposeInMainWorld('bisonDesktop', {
     showDialog: (options) => invoke('print:showDialog', options),
     /** HTML receipt → mono bitmap → thermal print (solid black like printer self-test). */
     thermalReceipt: (html, widthMm) => invoke('print:thermalReceipt', { html, widthMm }),
-    a4Html: (html, pageSize = 'A4', action = 'print', name, copies, phone) => invoke('print:a4Html', { html, pageSize, action, name, copies, phone }),
+    a4Html: (html, pageSize = 'A4', action = 'print', name, copies, phone, text) => invoke('print:a4Html', { html, pageSize, action, name, copies, phone, text }),
   },
+});
+
+// Bridge for the embedded order-document pages (estimates / sales orders /
+// delivery notes) — also picked up inside their iframes in the sell window.
+contextBridge.exposeInMainWorld('estimateDesktop', {
+  call: (action, args) => ipcRenderer.invoke('estimate:call', action, args),
 });
